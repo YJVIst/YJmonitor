@@ -12,6 +12,8 @@ struct Login {
     username: String,
     password: String,
     code: String,
+    captcha_id: String,
+    captcha_answer: String,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -51,39 +53,48 @@ pub fn verify_totp(secret: &str, code: &str, at: i64, last: i64) -> Option<i64> 
         .into_iter()
         .find(|&step| step > last && totp(secret, step).is_some_and(|value| constant(&value, code)))
 }
-pub(crate) fn reserve(
-    app: &App,
-    i: &mut Inner,
-    key: &str,
-    limit: u32,
-    global: bool,
-) -> ApiResult<()> {
+fn check_limit(i: &Inner, key: &str, limit: u32) -> ApiResult<()> {
+    if let Some(a) = i.limits.sources.get(key) {
+        let remaining = a.until.timestamp() - now();
+        if remaining > 0 && a.count >= limit {
+            let seconds = remaining.clamp(1, 900) as u16;
+            return Err(ApiError::rate(
+                &format!("验证次数过多，请在 {seconds} 秒后重试"),
+                seconds,
+            ));
+        }
+    }
+    Ok(())
+}
+fn reserve(app: &App, i: &mut Inner, key: &str, limit: u32) -> ApiResult<()> {
     let t = now();
+    check_limit(i, key, limit)?;
     i.limits.sources.retain(|_, a| a.until.timestamp() > t);
-    if i.limits.sources.len() > 8192 {
+    if i.limits.sources.len() >= 8192 && !i.limits.sources.contains_key(key) {
         return Err(ApiError::new(503, "服务繁忙"));
     }
-    let a = i.limits.sources.entry(key.into()).or_default();
-    if a.until.timestamp() <= t {
-        *a = Attempt {
+    let a = i
+        .limits
+        .sources
+        .entry(key.into())
+        .or_insert_with(|| Attempt {
             count: 0,
             until: DateTime::from_timestamp(t + 900, 0).unwrap(),
-        };
-    }
-    if global && i.limits.global.until.timestamp() <= t {
-        i.limits.global = Attempt {
-            count: 0,
-            until: DateTime::from_timestamp(t + 900, 0).unwrap(),
-        };
-    }
-    if a.count >= limit || (global && i.limits.global.count >= 24) {
-        return Err(ApiError::rate("验证次数过多，请 15 分钟后重试", 900));
-    }
+        });
     a.count += 1;
-    if global {
-        i.limits.global.count += 1;
-    }
     app.persist_limits(i)
+}
+
+// Own both reservations until bcrypt finishes, even if the HTTP request is cancelled.
+struct LoginWork {
+    app: App,
+    ip: String,
+    _slot: tokio::sync::OwnedSemaphorePermit,
+}
+impl Drop for LoginWork {
+    fn drop(&mut self) {
+        self.app.lock().login_ips.remove(&self.ip);
+    }
 }
 pub(crate) async fn password_matches(hash: String, password: String) -> bool {
     if password.len() > 72 {
@@ -145,23 +156,62 @@ pub(crate) fn invalidate(i: &mut Inner) {
 }
 pub async fn login(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
     let mut v: Login = decode(&body)?;
-    let _slot = app
-        .0
-        .login_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::rate("请稍后再试", 1))?;
-    let (x, hash, version) = {
+    let (x, hash, version, captcha_checked, work) = {
         let mut i = app.lock();
         let x = app.guard(&mut i, &c, false, true)?;
-        reserve(&app, &mut i, &c.ip, 8, true)?;
-        (x, i.auth.hash.clone(), i.auth.version.clone())
+        check_limit(&i, &c.ip, 8)?;
+        let captcha_checked = !i.auth.login_captcha_disabled;
+        let challenge = x.captcha.as_ref();
+        if captcha_checked
+            && !challenge
+                .is_some_and(|vcode| vcode.matches(&v.captcha_id, &v.captcha_answer, now()))
+        {
+            if challenge.is_some_and(|old| old.id == v.captcha_id) {
+                i.sessions.get_mut(&x.id).unwrap().captcha = None;
+            }
+            reserve(&app, &mut i, &c.ip, 8)?;
+            return Err(ApiError::new(422, "图形验证码错误或已失效，请换一张后重试"));
+        }
+        if i.login_ips.contains(&c.ip) {
+            return Err(ApiError::rate("此来源正在验证，请稍后重试", 1));
+        }
+        let slot = app
+            .0
+            .login_slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| ApiError::rate("登录验证繁忙，请稍后重试", 1))?;
+        reserve(&app, &mut i, &c.ip, 8)?;
+        i.sessions.get_mut(&x.id).unwrap().captcha = None;
+        i.login_ips.insert(c.ip.clone());
+        let work = LoginWork {
+            app: app.clone(),
+            ip: c.ip.clone(),
+            _slot: slot,
+        };
+        (
+            x,
+            i.auth.hash.clone(),
+            i.auth.version.clone(),
+            captcha_checked,
+            work,
+        )
     };
     if v.password.len() > 72 || v.username.len() > 80 {
         v.password = "invalid".into();
     }
-    let matched = password_matches(hash, v.password).await;
+    let (matched, _work) = tokio::task::spawn_blocking(move || {
+        (bcrypt::verify(&v.password, &hash).unwrap_or(false), work)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
     let mut i = app.lock();
+    if !i.auth.login_captcha_disabled && !captcha_checked {
+        return Err(ApiError::new(422, "请先完成图形验证码"));
+    }
+    if !i.session(&c.sid).is_some_and(|s| s.id == x.id) {
+        return Err(ApiError::new(401, "登录页面已过期，请刷新"));
+    }
     if !matched
         || v.username != i.auth.username
         || version != i.auth.version
@@ -170,11 +220,7 @@ pub async fn login(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
         app.record(&mut i, "login_failed", &c.ip);
         return Err(ApiError::new(401, "用户名、密码或验证码不正确"));
     }
-    if !i.session(&c.sid).is_some_and(|s| s.id == x.id) {
-        return Err(ApiError::new(401, "登录页面已过期，请刷新"));
-    }
     i.limits.sources.remove(&c.ip);
-    i.limits.global = Attempt::default();
     app.persist_limits(&mut i)?;
     let x = i.new_session(&x.id, true)?;
     if let Some(s) = i.sessions.get_mut(&x.id) {
@@ -204,7 +250,7 @@ pub async fn password(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply
     let (x, hash, version) = {
         let mut i = app.lock();
         let x = app.guard(&mut i, &c, true, true)?;
-        reserve(&app, &mut i, "password:account", 5, false)?;
+        reserve(&app, &mut i, "password:account", 5)?;
         (x, i.auth.hash.clone(), i.auth.version.clone())
     };
     if !password_matches(hash, v.current).await {
@@ -252,7 +298,7 @@ pub async fn change_username(app: App, c: Context, body: Vec<u8>) -> ApiResult<A
         }
         // Share the password-change limit; adding this action must not create
         // another independent budget for guessing the current password.
-        reserve(&app, &mut i, "password:account", 5, false)?;
+        reserve(&app, &mut i, "password:account", 5)?;
         (x, i.auth.hash.clone(), i.auth.version.clone())
     };
     if !password_matches(hash, v.current).await {
@@ -296,7 +342,7 @@ pub async fn mfa(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
     let (x, hash, version) = {
         let mut i = app.lock();
         let x = app.guard(&mut i, &c, true, true)?;
-        reserve(&app, &mut i, "mfa:account", 5, false)?;
+        reserve(&app, &mut i, "mfa:account", 5)?;
         (x, i.auth.hash.clone(), i.auth.version.clone())
     };
     if action != "enable" && !password_matches(hash, v.password).await {
@@ -394,7 +440,7 @@ pub async fn elevate(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply>
     let (hash, version) = {
         let mut i = app.lock();
         app.guard(&mut i, &c, true, true)?;
-        reserve(&app, &mut i, "elevate:account", 5, false)?;
+        reserve(&app, &mut i, "elevate:account", 5)?;
         (i.auth.hash.clone(), i.auth.version.clone())
     };
     let _slot = app
@@ -522,6 +568,186 @@ mod tests {
             let _ = std::fs::remove_dir_all(&self.app.0.dir);
         }
     }
+    fn login_context(f: &AccountFixture, ip: &str) -> Context {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            "Cookie",
+            format!("{COOKIE}={}", f.session.id).parse().unwrap(),
+        );
+        headers.insert("Origin", "https://account.test".parse().unwrap());
+        headers.insert("X-CSRF-Token", f.session.csrf.parse().unwrap());
+        Context::new(
+            "POST",
+            "/api/login",
+            headers,
+            format!("{ip}:8000").parse().unwrap(),
+            &f.app.0.origin,
+        )
+    }
+
+    #[test]
+    fn legacy_site_counter_is_retired_but_source_window_survives_restart() {
+        let f = AccountFixture::new();
+        let expiry = DateTime::from_timestamp(now() + 90, 0).unwrap();
+        let legacy = json!({"global":{"Count":24,"Until":expiry},"sources":{
+            "192.0.2.5":{"Count":8,"Until":expiry}}});
+        atomic_json(&f.app.0.dir.join("login-limits.json"), &legacy).unwrap();
+        let restarted = App::new(f.app.0.dir.clone(), f.app.0.origin.clone(), false).unwrap();
+        let mut i = restarted.lock();
+        let denial = check_limit(&i, "192.0.2.5", 8).unwrap_err();
+        assert_eq!(denial.status, 429);
+        assert!((1..=90).contains(&denial.retry.unwrap()));
+        for ip in ["192.0.2.6", "192.0.2.7", "192.0.2.8", "2001:db8::1"] {
+            for _ in 0..8 {
+                reserve(&restarted, &mut i, ip, 8).unwrap();
+            }
+            assert_eq!(check_limit(&i, ip, 8).unwrap_err().status, 429);
+        }
+        let saved: serde_json::Value = read_json(&f.app.0.dir.join("login-limits.json")).unwrap();
+        assert!(saved.get("global").is_none());
+    }
+
+    #[tokio::test]
+    async fn login_checks_image_before_hashing_and_toggle_is_persistent() {
+        let mut f = AccountFixture::new();
+        let admin = f.context();
+        f.app.lock().sessions.get_mut(&admin.sid).unwrap().elevated = now();
+        f.session = f.app.lock().new_session("", false).unwrap();
+        let c = login_context(&f, "192.0.2.17");
+        assert!(
+            f.app.lock().info(&f.session)["loginCaptcha"]
+                .as_bool()
+                .unwrap()
+        );
+        let first = crate::captcha::issue(&f.app, &c).await.unwrap();
+        let second = crate::captcha::issue(&f.app, &c).await.unwrap();
+        let id = second.value["id"].as_str().unwrap();
+        assert_ne!(first.value["id"], second.value["id"]);
+        let payload = |id: &str, answer: &str| {
+            json!({"username":"admin","password":f.password,
+            "captcha_id":id,"captcha_answer":answer})
+            .to_string()
+            .into_bytes()
+        };
+        let slots = f
+            .app
+            .0
+            .login_slots
+            .clone()
+            .try_acquire_many_owned(2)
+            .unwrap();
+        let wrong = login(f.app.clone(), c.clone(), payload(id, "??????"))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(wrong.status, 422);
+        let used = f.app.lock().sessions[&c.sid].captcha.is_none();
+        assert!(used);
+        let current = crate::captcha::issue(&f.app, &c).await.unwrap();
+        let answer = f.app.lock().sessions[&c.sid]
+            .captcha
+            .as_ref()
+            .unwrap()
+            .test_answer();
+        let correct = payload(
+            current.value["id"].as_str().unwrap(),
+            &answer.to_ascii_lowercase(),
+        );
+        assert_eq!(
+            login(f.app.clone(), c.clone(), correct.clone())
+                .await
+                .err()
+                .unwrap()
+                .retry,
+            Some(1)
+        );
+        assert_eq!(f.app.lock().limits.sources[&c.ip].count, 1);
+        drop(slots);
+        let success = login(f.app.clone(), c.clone(), correct.clone())
+            .await
+            .unwrap();
+        assert_eq!(success.value["authenticated"], true);
+        assert!(login(f.app.clone(), c.clone(), correct).await.is_err());
+        assert!(!f.app.lock().limits.sources.contains_key(&c.ip));
+        {
+            let mut i = f.app.lock();
+            assert!(crate::captcha::setting(&f.app, &mut i, &c, br#"{"enabled":false}"#).is_err());
+            crate::captcha::setting(&f.app, &mut i, &admin, br#"{"enabled":false}"#).unwrap();
+        }
+        let restarted = App::new(f.app.0.dir.clone(), f.app.0.origin.clone(), false).unwrap();
+        assert!(restarted.lock().auth.login_captcha_disabled);
+    }
+
+    #[tokio::test]
+    async fn challenge_belongs_to_one_session_and_cannot_replace_the_second_factor() {
+        let mut f = AccountFixture::new();
+        let secret = BASE32_NOPAD.encode(&[12u8; 20]);
+        let sealed = f.app.seal("admin:mfa", secret.as_bytes()).unwrap();
+        f.app.lock().auth.mfa = sealed;
+        f.session = f.app.lock().new_session("", false).unwrap();
+        let c = login_context(&f, "192.0.2.2");
+        let challenge = crate::captcha::issue(&f.app, &c).await.unwrap();
+        let id = challenge.value["id"].as_str().unwrap();
+        let answer = f.app.lock().sessions[&c.sid]
+            .captcha
+            .as_ref()
+            .unwrap()
+            .test_answer();
+        let payload = json!({"username":"admin","password":f.password,
+            "captcha_id":id, "captcha_answer":answer})
+        .to_string()
+        .into_bytes();
+        f.session = f.app.lock().new_session("", false).unwrap();
+        let other = login_context(&f, "192.0.2.4");
+        assert_eq!(
+            login(f.app.clone(), other, payload.clone())
+                .await
+                .err()
+                .unwrap()
+                .status,
+            422
+        );
+        assert_eq!(
+            login(f.app.clone(), c.clone(), payload.clone())
+                .await
+                .err()
+                .unwrap()
+                .status,
+            401
+        );
+        assert!(!f.app.lock().sessions[&c.sid].auth);
+        assert_eq!(
+            login(f.app.clone(), c, payload).await.err().unwrap().status,
+            422
+        );
+    }
+
+    #[tokio::test]
+    async fn public_hash_capacity_is_scoped_to_the_ip_before_charging() {
+        let mut f = AccountFixture::new();
+        f.app.lock().auth.login_captcha_disabled = true;
+        f.session = f.app.lock().new_session("", false).unwrap();
+        let c = login_context(&f, "192.0.2.9");
+        f.app.lock().login_ips.insert(c.ip.clone());
+        let payload = json!({"username":"admin","password":f.password})
+            .to_string()
+            .into_bytes();
+        assert_eq!(
+            login(f.app.clone(), c.clone(), payload.clone())
+                .await
+                .err()
+                .unwrap()
+                .retry,
+            Some(1)
+        );
+        assert!(f.app.lock().limits.sources.is_empty());
+        let other = login_context(&f, "192.0.2.10");
+        assert_eq!(
+            login(f.app.clone(), other, payload).await.unwrap().value["authenticated"],
+            true
+        );
+    }
+
     #[tokio::test]
     async fn username_change_preserves_password_mfa_and_recovery_but_rotates_sessions() {
         let f = AccountFixture::new();

@@ -139,6 +139,9 @@ async fn api(
         if c.path == "/api/enroll/script" && c.method == "GET" {
             return Ok(crate::enrollment::script(&app));
         }
+        if c.path == "/api/login/captcha" && c.method == "POST" {
+            return crate::captcha::issue(&app, &c).await;
+        }
         if c.path == "/api/login" && c.method == "POST" {
             return auth::login(app.clone(), c, bytes).await;
         }
@@ -257,6 +260,7 @@ fn dispatch(app: &App, c: &Context, body: &[u8]) -> ApiResult<ApiReply> {
             Ok(reply)
         }
         ("/api/admin/nodes", "POST") => nodes::save_node(app, &mut i, c, "", body),
+        ("/api/admin/login-captcha", "PUT") => crate::captcha::setting(app, &mut i, c, body),
         ("/api/admin/site", "PUT") => nodes::site(app, &mut i, c, body),
         ("/api/admin/audit", "GET") => {
             app.guard(&mut i, c, true, false)?;

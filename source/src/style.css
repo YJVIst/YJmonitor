@@ -146,3 +146,7 @@
 .live-chart .chart-strip svg{overflow:visible}
 
 .detail-chart .live-chart{height:100px}
+
+#login-captcha-field:not([hidden]) { display: grid; gap: .45rem; }
+.login-captcha-image { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
+.login-captcha-image img { width: min(216px, 100%); height: auto; border-radius: .45rem; }

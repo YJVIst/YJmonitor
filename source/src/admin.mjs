@@ -12,7 +12,7 @@ export function initAdmin(hooks){
  let forgetRemoval=false;
  let auth={authenticated:false},csrf='',records=[],site={name:'Vistart Probe',public:true},activeTab='overview',adminOpen=false,removeId=null,terminalId=null,commands=[],toastTimer,loading=false;
  const countries=Object.fromEntries([['OTHER','待识别'],...allCountries.map(c=>[c.code,c.name])]);
- const labels={enrollment_issued:'生成一次性接入命令',enrollment_claimed:'领取 Agent 接入配置',theme_updated:'修改站点主题',node_renewal_stopped:'停止服务器续费提醒',node_renewed:'确认服务器续费',file_read:'查看远程文件',file_saved:'保存远程文件',telegram_updated:'修改 Telegram 设置',telegram_test:'测试 Telegram 通知',telegram_sent:'Telegram 通知已发送',telegram_failed:'Telegram 通知发送失败',login:'管理员登录',login_failed:'登录验证失败',logout:'管理员退出',node_created:'添加服务器',node_updated:'更新服务器',node_deleted:'移除服务器',deploy_started:'开始部署',deploy_done:'部署完成',deploy_failed:'部署失败',ssh_host_trusted:'信任主机',ssh_host_replaced:'更新 SSH 主机指纹',terminal_opened:'连接 SSH',terminal_closed:'关闭 SSH',real_mode_enabled:'启用真实监控',command_created:'添加常用命令',command_updated:'修改常用命令',command_deleted:'移除常用命令',command_executed:'执行常用命令',site_updated:'修改面板设置',password_changed:'修改管理员密码',username_changed:'修改管理员用户名',mfa_enable:'启用二步验证',mfa_disable:'关闭二步验证',agent_connected:'Agent 上线',agent_disconnected:'Agent 离线',deploy_started:'开始部署 Agent',deploy_completed:'Agent 部署完成'};
+ const labels={login_captcha_changed:'修改登录图形验证码',enrollment_issued:'生成一次性接入命令',enrollment_claimed:'领取 Agent 接入配置',theme_updated:'修改站点主题',node_renewal_stopped:'停止服务器续费提醒',node_renewed:'确认服务器续费',file_read:'查看远程文件',file_saved:'保存远程文件',telegram_updated:'修改 Telegram 设置',telegram_test:'测试 Telegram 通知',telegram_sent:'Telegram 通知已发送',telegram_failed:'Telegram 通知发送失败',login:'管理员登录',login_failed:'登录验证失败',logout:'管理员退出',node_created:'添加服务器',node_updated:'更新服务器',node_deleted:'移除服务器',deploy_started:'开始部署',deploy_done:'部署完成',deploy_failed:'部署失败',ssh_host_trusted:'信任主机',ssh_host_replaced:'更新 SSH 主机指纹',terminal_opened:'连接 SSH',terminal_closed:'关闭 SSH',real_mode_enabled:'启用真实监控',command_created:'添加常用命令',command_updated:'修改常用命令',command_deleted:'移除常用命令',command_executed:'执行常用命令',site_updated:'修改面板设置',password_changed:'修改管理员密码',username_changed:'修改管理员用户名',mfa_enable:'启用二步验证',mfa_disable:'关闭二步验证',agent_connected:'Agent 上线',agent_disconnected:'Agent 离线',deploy_started:'开始部署 Agent',deploy_completed:'Agent 部署完成'};
  function toast(text,error=false){clearTimeout(toastTimer);$('#toast').textContent=text;$('#toast').classList.toggle('is-error',error);$('#toast').hidden=false;toastTimer=setTimeout(()=>$('#toast').hidden=true,6000);}
  let draggingNode=null;
  let sessionEpoch=0,sessionGate=null,siteEpoch=0;
@@ -91,9 +91,69 @@ export function initAdmin(hooks){
    if(refreshQueued){refreshQueued=false;void refresh();}
   }
  }
- function openLogin(){if(auth.authenticated){openAdmin();return;}$('#login-error').textContent='';$('#login-dialog').showModal();$('#login-form [name="username"]').focus();api('/api/session').then(v=>{auth=v;csrf=v.csrf;authUI();}).catch(e=>$('#login-error').textContent=e.message);}
- $('#login-dialog').addEventListener('close',()=>{$('#login-form [name="password"]').value='';$('#login-form').elements.code.value='';});
- $('#login-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.currentTarget,b=f.querySelector('button[type="submit"]');b.disabled=true;$('#login-error').textContent='';try{auth=await api('/api/login','POST',{username:f.elements.username.value.trim(),password:f.elements.password.value,code:f.elements.code.value});csrf=auth.csrf;authUI();closeDialog('#login-dialog');await refresh();openAdmin();toast('管理员登录成功');}catch(error){$('#login-error').textContent=error.message;f.elements.password.value='';}finally{b.disabled=false;}});
+ const loginDialog=$('#login-dialog'), loginForm=$('#login-form'), loginError=$('#login-error');
+ const captchaField=$('#login-captcha-field'), captchaImage=$('#login-captcha-image'), changeCaptcha=$('#login-captcha-refresh');
+ const loginSubmit=loginForm.querySelector('button[type="submit"]');
+ let captchaId='', captchaURL='', dialogVersion=0, challengeVersion=0, signingIn=false, sessionReady=false;
+ function resetCaptcha(){
+  captchaId='';loginForm.elements.captchaAnswer.value='';
+  captchaImage.hidden=true;captchaImage.removeAttribute('src');
+  if(captchaURL){URL.revokeObjectURL(captchaURL);captchaURL='';}
+ }
+ function updateLoginForm(){
+  const required=!!auth.loginCaptcha;
+  captchaField.hidden=!required;
+  loginForm.elements.captchaAnswer.required=required;
+  loginSubmit.disabled=signingIn||!sessionReady||(required&&!captchaId);
+ }
+ async function refreshCaptcha(){
+  const request=++challengeVersion;
+  resetCaptcha();updateLoginForm();changeCaptcha.disabled=false;
+  if(!auth.loginCaptcha||!loginDialog.open)return;
+  changeCaptcha.disabled=true;
+  try{
+   const data=await api('/api/login/captcha','POST',{});
+   if(request!==challengeVersion||!loginDialog.open)return;
+   auth.loginCaptcha=data.enabled;
+   if(data.enabled){
+    const bytes=Uint8Array.from(atob(data.image),c=>c.charCodeAt(0));
+    captchaURL=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
+    captchaImage.src=captchaURL;captchaImage.hidden=false;captchaId=data.id;
+   }
+  }catch(e){if(request===challengeVersion)loginError.textContent=e.message;}
+  finally{if(request===challengeVersion){changeCaptcha.disabled=false;updateLoginForm();}}
+ }
+ async function openLogin(){
+  if(auth.authenticated){openAdmin();return;}
+  const version=++dialogVersion;
+  sessionReady=false;loginError.textContent='';updateLoginForm();
+  loginDialog.showModal();loginForm.elements.username.focus();
+  try{
+   await api('/api/session');
+   if(version!==dialogVersion)return;
+   sessionReady=true;await refreshCaptcha();
+  }catch(e){if(version===dialogVersion)loginError.textContent=e.message;}
+ }
+ changeCaptcha.addEventListener('click',()=>{loginError.textContent='';void refreshCaptcha();});
+ loginDialog.addEventListener('close',()=>{
+  dialogVersion++;challengeVersion++;sessionReady=false;
+  loginForm.elements.password.value='';loginForm.elements.code.value='';resetCaptcha();
+ });
+ loginForm.addEventListener('submit',async event=>{
+  event.preventDefault();if(loginSubmit.disabled)return;
+  signingIn=true;updateLoginForm();changeCaptcha.disabled=true;loginError.textContent='';
+  try{
+   await api('/api/login','POST',{username:loginForm.elements.username.value.trim(),
+    password:loginForm.elements.password.value,code:loginForm.elements.code.value,
+    captcha_id:captchaId,captcha_answer:loginForm.elements.captchaAnswer.value.trim()});
+   closeDialog('#login-dialog');await refresh();openAdmin();toast('管理员登录成功');
+  }catch(e){
+   loginError.textContent=e.message;
+   if(e.status===422)auth.loginCaptcha=true;
+   if(e.status===401)loginForm.elements.password.value='';
+   if(e.status!==429&&loginDialog.open)await refreshCaptcha();
+  }finally{signingIn=false;changeCaptcha.disabled=false;updateLoginForm();}
+ });
  $('#admin-entry').addEventListener('click',()=>auth.authenticated?openAdmin():openLogin());$('#admin-badge').addEventListener('click',()=>openAdmin());$('.login-symbol').replaceChildren(icon('shield'));
  function button(label,cls,action,glyph){const b=el('button',cls);b.type='button';if(glyph)b.append(icon(glyph));b.append(document.createTextNode(label));b.addEventListener('click',action);return b;}
  function openAdmin(tab='overview'){if(!auth.authenticated){openLogin();return;}activeTab=tab;adminOpen=true;$('#main-content').hidden=true;$('#admin-view').hidden=false;renderAdmin();window.scrollTo({top:0});}
@@ -113,7 +173,23 @@ export function initAdmin(hooks){
  function editCommand(id){const c=commands.find(c=>c.id===id),form=$('#command-form');form.reset();form.elements.id.value=id||'';form.elements.name.value=c?.name||'';form.elements.script.value=c?.script||'';$('#command-error').textContent='';$('#command-editor-title').textContent=c?'编辑常用命令':'添加常用命令';$('#command-editor').showModal();form.elements.name.focus();}
  async function removeCommand(id){try{await api('/api/admin/commands/'+encodeURIComponent(id),'DELETE');renderAdmin();toast('命令已删除');}catch(e){toast(e.message,true);}}
  $('#command-form').addEventListener('submit',async event=>{event.preventDefault();const f=event.currentTarget,b=f.querySelector('button[type="submit"]');b.disabled=true;$('#command-error').textContent='';try{const id=f.elements.id.value;await api('/api/admin/commands'+(id?'/'+encodeURIComponent(id):''),id?'PATCH':'POST',{name:f.elements.name.value,script:f.elements.script.value});closeDialog('#command-editor');renderAdmin();toast('常用命令已保存');}catch(e){$('#command-error').textContent=e.message;}finally{b.disabled=false;}});
- function siteSettings(panel){const box=el('section','glass admin-box settings-box');box.append(sectionHeading('面板设置','管理公开看板与显示选项'));const form=el('form','settings-form');const [name,nameInput]=field('站点名称','text','name',site.name);nameInput.required=true;nameInput.maxLength=60;const check=el('label','check-field');const input=el('input');input.type='checkbox';input.name='public';input.checked=site.public;check.append(input,document.createTextNode('允许访客查看服务器看板'));form.append(name,check,el('p','form-footnote','IP、SSH 信息与管理操作始终仅管理员可见。'));const save=el('button','primary-button','保存设置');save.type='submit';form.append(save);form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;try{const result=await api('/api/admin/site','PUT',{name:nameInput.value.trim(),public:input.checked});siteEpoch++;site=result.site;hooks.setSite?.(site);await refresh();toast('面板设置已保存');}catch(e){toast(e.message,true);}finally{save.disabled=false;}});box.append(form);panel.append(box);mfaSettings(panel);}
+ function loginCaptchaSettings(panel){
+  const box=el('section','glass admin-box settings-box');
+  box.append(sectionHeading('管理员登录验证','启用后，登录需要填写图片中的六位字符。'));
+  const label=el('label','check-field'), toggle=el('input');
+  toggle.type='checkbox';toggle.name='loginCaptcha';toggle.checked=auth.loginCaptcha;
+  label.append(toggle,document.createTextNode('启用图形验证码'));
+  toggle.addEventListener('change',async()=>{
+   const enabled=toggle.checked;toggle.disabled=true;
+   try{
+    const result=await api('/api/admin/login-captcha','PUT',{enabled});
+    auth.loginCaptcha=result.enabled;toast(enabled?'登录图形验证码已启用':'登录图形验证码已关闭');
+   }catch(e){toggle.checked=!!auth.loginCaptcha;toast(e.message,true);}
+   finally{toggle.disabled=false;}
+  });
+  box.append(label);panel.append(box);
+ }
+ function siteSettings(panel){const box=el('section','glass admin-box settings-box');box.append(sectionHeading('面板设置','管理公开看板与显示选项'));const form=el('form','settings-form');const [name,nameInput]=field('站点名称','text','name',site.name);nameInput.required=true;nameInput.maxLength=60;const check=el('label','check-field');const input=el('input');input.type='checkbox';input.name='public';input.checked=site.public;check.append(input,document.createTextNode('允许访客查看服务器看板'));form.append(name,check,el('p','form-footnote','IP、SSH 信息与管理操作始终仅管理员可见。'));const save=el('button','primary-button','保存设置');save.type='submit';form.append(save);form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;try{const result=await api('/api/admin/site','PUT',{name:nameInput.value.trim(),public:input.checked});siteEpoch++;site=result.site;hooks.setSite?.(site);await refresh();toast('面板设置已保存');}catch(e){toast(e.message,true);}finally{save.disabled=false;}});box.append(form);panel.append(box);loginCaptchaSettings(panel);mfaSettings(panel);}
  async function notificationSettings(panel){
   const box=el('section','glass admin-box settings-box telegram-settings');
   box.append(sectionHeading('Telegram 通知','选择提醒事件，及时了解服务器状态'));

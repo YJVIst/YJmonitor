@@ -383,6 +383,7 @@ mod tests {
             elevated: 0,
             mfa_pending: String::new(),
             mfa_expires: 0,
+            captcha: None,
         };
         assert!(owner(&r, &s, "node", 400));
         assert!(!owner(&r, &s, "node", 401));

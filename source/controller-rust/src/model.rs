@@ -165,6 +165,7 @@ pub struct Data {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Auth {
+    pub login_captcha_disabled: bool,
     pub recovery: Vec<String>,
     #[serde(rename = "mfa")]
     pub mfa: String,

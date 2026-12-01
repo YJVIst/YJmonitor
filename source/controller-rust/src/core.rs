@@ -336,6 +336,7 @@ pub struct Session {
     pub elevated: i64,
     pub mfa_pending: String,
     pub mfa_expires: i64,
+    pub captcha: Option<crate::captcha::Challenge>,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -350,7 +351,7 @@ pub struct Attempt {
 pub struct LoginLimits {
     #[serde(deserialize_with = "null_default")]
     pub sources: HashMap<String, Attempt>,
-    pub global: Attempt,
+    // Previous versions also serialized a site-wide counter. Serde ignores that retired field.
 }
 #[derive(Clone)]
 pub struct Ticket {
@@ -367,6 +368,7 @@ pub struct Shared {
     pub master: Zeroizing<Vec<u8>>,
     pub inner: Mutex<Inner>,
     pub login_slots: Arc<Semaphore>,
+    pub captcha_slots: Arc<Semaphore>,
     pub deploy_slots: Arc<Semaphore>,
     pub pending_terminals: Arc<Semaphore>,
     pub terminal_slots: Arc<Semaphore>,
@@ -383,6 +385,7 @@ pub struct Inner {
     pub updates: crate::updates::State,
     pub sessions: HashMap<String, Session>,
     pub limits: LoginLimits,
+    pub login_ips: HashSet<String>,
     pub requests: HashMap<String, Attempt>,
     pub audit: Vec<Audit>,
     pub agents: HashMap<String, Arc<crate::realtime::AgentLink>>,
@@ -501,6 +504,7 @@ impl App {
             data,
             sessions: HashMap::new(),
             limits,
+            login_ips: HashSet::new(),
             requests: HashMap::new(),
             audit: read_json(&dir.join("audit.json")).unwrap_or_default(),
             agents: HashMap::new(),
@@ -529,6 +533,7 @@ impl App {
             master: Zeroizing::new(master),
             inner: Mutex::new(inner),
             login_slots: Arc::new(Semaphore::new(2)),
+            captcha_slots: Arc::new(Semaphore::new(2)),
             deploy_slots: Arc::new(Semaphore::new(2)),
             pending_terminals: Arc::new(Semaphore::new(8)),
             terminal_slots: Arc::new(Semaphore::new(8)),
@@ -734,13 +739,13 @@ impl Inner {
             elevated: 0,
             mfa_pending: String::new(),
             mfa_expires: 0,
+            captcha: None,
         };
         self.sessions.insert(x.id.clone(), x.clone());
         Ok(x)
     }
     pub fn info(&self, x: &Session) -> Value {
-        let mut v =
-            json!({"authenticated":x.auth,"csrf":x.csrf,"mfaRequired":!self.auth.mfa.is_empty()});
+        let mut v = json!({"authenticated":x.auth,"csrf":x.csrf,"mfaRequired":!self.auth.mfa.is_empty(),"loginCaptcha":!self.auth.login_captcha_disabled});
         if x.auth {
             v["username"] = json!(self.auth.username);
             v["role"] = json!("admin");

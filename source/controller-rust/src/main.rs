@@ -2,6 +2,7 @@
 mod auth;
 mod backup;
 mod billing;
+mod captcha;
 mod core;
 mod deploy;
 mod diagnostics;
