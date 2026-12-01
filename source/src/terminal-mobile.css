@@ -1,0 +1,75 @@
+/* Phone workspace. Desktop keeps the original terminal-workspace stylesheet. */
+#terminal-dialog[data-layout=mobile] {
+ --phone-ink:#171611;--phone-gold:#ffc648;--phone-console:#101112;
+ position:fixed;inset:auto;margin:0;top:0;left:0;width:100%;max-width:none;
+ height:100dvh;max-height:none;min-height:0;padding:0;border:0!important;border-radius:0!important;
+ background:var(--phone-console)!important;box-shadow:none!important;overflow:hidden;
+}
+#terminal-dialog[data-layout=mobile] .terminal-shell{position:relative;height:100%;min-height:0}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-header{
+ display:flex;align-items:center;gap:2px;flex:none;min-height:49px;
+ padding:env(safe-area-inset-top,0px) max(5px,env(safe-area-inset-right)) 0 max(3px,env(safe-area-inset-left));
+ color:var(--phone-ink);background:var(--phone-gold);
+}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-header button{
+ color:inherit;background:transparent;border:0;border-radius:4px;min-width:43px;min-height:44px;
+ line-height:1;padding:2px 7px;font-weight:500;
+}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-header button:focus-visible{outline-color:#50401d}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-back{font:34px/1 system-ui}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-more{font:27px/1 system-ui}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-keyboard{font:21px/1 system-ui}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-connection{
+ display:grid;align-content:center;justify-items:start;row-gap:3px;flex:1;min-width:0;text-align:left;
+}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-connection strong{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:650 15px/1.15 system-ui,sans-serif}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-connection small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 11px/1.15 system-ui,sans-serif}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-connection small::before{content:'';display:inline-block;width:6px;height:6px;background:#866314;border-radius:100%;margin-right:5px}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-connection small.connected::before{background:#315731}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-menu,
+#terminal-dialog[data-layout=mobile].mobile-sessions-open .ssh-session-bar{
+ position:absolute;z-index:9;top:calc(49px + env(safe-area-inset-top,0px));right:max(5px,env(safe-area-inset-right));left:auto;
+ width:min(225px,calc(100% - 12px));max-height:calc(100% - 62px - env(safe-area-inset-top,0px));
+ overflow:auto;background:#28292b;border:1px solid #4b4b4c;border-radius:6px;padding:4px;
+ box-shadow:0 8px 24px #0006;color:#f4f3ef;
+}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-menu button,
+#terminal-dialog[data-layout=mobile] .ssh-session-bar button{
+ display:block;background:transparent;color:#fff;border:0;min-height:43px;font-size:14px;padding:0 12px;text-align:left;
+}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-menu button{width:100%}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-menu button:hover,
+#terminal-dialog[data-layout=mobile] .ssh-session-bar button:hover{background:#414142}
+#terminal-dialog[data-layout=mobile] .ssh-session-bar{display:none}
+#terminal-dialog[data-layout=mobile].mobile-sessions-open .ssh-session-bar{display:flex;flex-direction:column;align-items:stretch;left:max(5px,env(safe-area-inset-left));right:auto;width:min(320px,calc(100% - 12px))}
+#terminal-dialog[data-layout=mobile] .ssh-session-tabs{flex:none;flex-direction:column}
+#terminal-dialog[data-layout=mobile] .ssh-session-tab{display:flex;border:0;background:transparent}
+#terminal-dialog[data-layout=mobile] .ssh-session-tab.active{background:#414142}
+#terminal-dialog[data-layout=mobile] .ssh-session-tab button:first-child{display:flex;flex:1;max-width:none}
+#terminal-dialog[data-layout=mobile] .ssh-server-picker{position:static;max-height:none;background:#38393a;border:0;box-shadow:none;width:100%;max-width:none}
+#terminal-dialog[data-layout=mobile] .ssh-server-picker button{width:100%}
+#terminal-dialog[data-layout=mobile] .ssh-server-picker span{color:#d4d7d8}
+#terminal-dialog[data-layout=mobile] :is(.terminal-pane,.terminal-screen,.xterm-viewport,#terminal-mount){background:var(--phone-console)!important}
+#terminal-dialog[data-layout=mobile] .terminal-pane{min-height:0}
+#terminal-dialog[data-layout=mobile] #terminal-mount{padding:6px max(4px,env(safe-area-inset-right)) 2px max(5px,env(safe-area-inset-left))}
+#terminal-dialog[data-layout=mobile] .terminal-keybar{
+ display:flex;flex-flow:row nowrap;justify-content:flex-start;overflow-x:auto;min-height:0;
+ gap:2px;scrollbar-width:none;padding:2px max(4px,env(safe-area-inset-right)) max(2px,env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));
+ background:#222325;border-top:1px solid #373839;
+}
+#terminal-dialog[data-layout=mobile] .terminal-keybar button{
+ flex:1 0 auto;min-width:42px;min-height:42px;padding:0 8px;background:transparent;color:#eee;
+ border:0;border-radius:4px;font:550 13px/1 ui-monospace,monospace;
+}
+#terminal-dialog[data-layout=mobile] .terminal-keybar button[aria-pressed=true]{background:var(--phone-gold);color:var(--phone-ink)}
+#terminal-dialog[data-layout=mobile] #terminal-footer-state{flex:none;background:#28292b;color:#eee;white-space:normal;font-size:12px;padding:4px 8px}
+#terminal-dialog[data-layout=mobile] #terminal-footer-state:empty,
+#terminal-dialog[data-layout=mobile] .terminal-shell:has(.terminal-placeholder:not([hidden])) #terminal-footer-state{display:none}
+#terminal-dialog[data-layout=mobile] #terminal-command-pane{background:#171819;color:#eee;padding-bottom:env(safe-area-inset-bottom,0px)}
+#terminal-dialog[data-layout=mobile] .terminal-command-list{grid-template-columns:1fr;margin:0 8px}
+#terminal-dialog[data-layout=mobile] .terminal-command-item{padding:6px 8px;border:0;border-bottom:1px solid #353637}
+#terminal-dialog[data-layout=mobile] .terminal-command-name{font-size:14px;color:#f3f2ed}
+#terminal-dialog[data-layout=mobile] .terminal-command-run{min-width:52px;min-height:44px;background:transparent;color:var(--phone-gold);border:0;font-size:14px}
+#terminal-dialog[data-layout=mobile] .terminal-command-status{color:#c8c8c6;font-size:13px}
+#terminal-dialog[data-layout=mobile] .ssh-mobile-header button:hover:not(:disabled){background:#0001}
+#terminal-dialog[data-layout=mobile] .terminal-keybar button:hover:not(:disabled):not([aria-pressed=true]){background:#383939}
