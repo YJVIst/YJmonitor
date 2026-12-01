@@ -1,4 +1,6 @@
-// Only the backdrop changes; original text, cursor, selection and ANSI defaults remain.
-export function terminalAppearance() {
-  return {background:'#183447',foreground:'#dce6f0',cursor:'#b9dbef',selectionBackground:'#406584'};
+export function terminalAppearance({mobile=false}={}) {
+  const background='#183447';
+  return mobile
+    ? {background,foreground:'#eeeae0',cursor:'#ffc648',selectionBackground:'#564a2a'}
+    : {background,foreground:'#dce6f0',cursor:'#b9dbef',selectionBackground:'#406584'};
 }
