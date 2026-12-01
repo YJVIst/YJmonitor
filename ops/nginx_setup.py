@@ -573,6 +573,7 @@ def render(domain, port, tls, has_ipv6):
     text += ''.join('    set_real_ip_from ' + item + ';\n' for item in CF_RANGES)
     text += challenge + """    location = /_internal/health { return 404; }
     location ^~ /assets/ {
+        proxy_max_temp_file_size 0;
         gzip on;
         gzip_vary on;
         gzip_min_length 1024;

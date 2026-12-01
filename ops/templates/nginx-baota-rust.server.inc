@@ -43,6 +43,7 @@ location = /api/enroll/claim {
     proxy_buffering off;
 }
 location ^~ /assets/ {
+    proxy_max_temp_file_size 0;
     gzip on;
     gzip_vary on;
     gzip_min_length 1024;

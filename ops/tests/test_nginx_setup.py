@@ -76,6 +76,18 @@ class SafetyTests(unittest.TestCase):
         text=n.render('probe.example.com',19281,True,True)
         for item in ['listen [::]:443 ssl','proxy_read_timeout 3600s','proxy_request_buffering off','proxy_set_header X-Probe-Gateway ""','proxy_set_header X-Real-IP $remote_addr','location = /_internal/health { return 404; }','ssl_protocols TLSv1.2 TLSv1.3']:self.assertIn(item,text)
         self.assertNotIn('set_real_ip_from 0.0.0.0/0',text);self.assertNotIn('storage',text)
+    def test_static_asset_proxy_does_not_spool_modules_to_disk(self):
+        templates=Path(n.__file__).parent/'templates'
+        configurations={
+            'generated':n.render('probe.example.com',19281,True,False),
+            'standalone':(templates/'nginx-rust.conf').read_text(),
+            'baota':(templates/'nginx-baota-rust.server.inc').read_text(),
+        }
+        for name,config in configurations.items():
+            with self.subTest(name=name):
+                block=config.split('location ^~ /assets/ {',1)[1].split('}',1)[0]
+                self.assertIn('proxy_max_temp_file_size 0;',block)
+                self.assertIn('proxy_pass ',block)
     def test_invalid_proxy_ports_rejected(self):
         for value in [True,0,443,65536,'19281;']:
             with self.assertRaises(ValueError):n.render('probe.example.com',value,True,False)
