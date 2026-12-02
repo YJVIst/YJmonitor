@@ -247,6 +247,7 @@ pub struct Collector {
     previous: Cpu,
     network_previous: HashMap<String, NetSample>,
     model: String,
+    virtualization: Option<String>,
     system: String,
     cores: usize,
 }
@@ -292,6 +293,7 @@ impl Collector {
             previous: parse_cpu(&stat).unwrap_or_default(),
             network_previous: HashMap::new(),
             model,
+            virtualization: None,
             system,
             cores,
         }
@@ -378,6 +380,17 @@ impl Collector {
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(0.0) as u64;
         let (network, network_available) = self.network(Instant::now());
+        let virtualization = self
+            .virtualization
+            .get_or_insert_with(crate::virtualization::detect);
+        let cpu_temperature_c = if virtualization == "physical" {
+            crate::temperature::read_cpu_temperature(
+                Path::new("/sys/class/hwmon"),
+                Path::new("/sys/class/thermal"),
+            )
+        } else {
+            None
+        };
         Ok(Metrics {
             boot_id: std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
                 .unwrap_or_default()
@@ -388,6 +401,8 @@ impl Collector {
             latency_probe: true,
             cpu: (usage * 10.0).round() / 10.0,
             cpu_model: self.model.clone(),
+            virtualization: Some(virtualization.clone()),
+            cpu_temperature_c,
             cores: self.cores,
             arch: architecture().into(),
             system: self.system.clone(),

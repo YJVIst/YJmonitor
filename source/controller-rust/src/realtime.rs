@@ -357,6 +357,17 @@ fn apply(i: &mut Inner, id: &str, m: Metrics) -> bool {
     n.public.pending = false;
     n.public.cpu = Some(m.cpu);
     n.public.cpu_model = m.cpu_model;
+    n.public.cpu_temperature_c = m.cpu_temperature_c.filter(|value| {
+        m.virtualization.as_deref() == Some("physical")
+            && vistart_probe_agent::wire::valid_cpu_temperature(*value)
+    });
+    n.public.virtualization = m.virtualization.map(|id| {
+        if vistart_probe_agent::wire::valid_virtualization_id(&id) {
+            id
+        } else {
+            "unknown".into()
+        }
+    });
     n.public.cores = m.cores as i64;
     n.public.arch = m.arch;
     n.public.system = m.system;
@@ -534,8 +545,7 @@ async fn agent_loop(app: App, id: String, digest: String, peer_ip: String, ws: W
     if i.agents.get(&id).is_some_and(|a| Arc::ptr_eq(a, &link)) {
         i.agents.remove(&id);
         if let Some(n) = i.data.nodes.iter_mut().find(|n| n.public.id == id) {
-            n.public.online = false;
-            n.public.latency_ms = None;
+            n.public.mark_offline();
         }
         if let Some(reason) = disconnect_reason {
             app.record(

@@ -58,6 +58,8 @@ pub struct PublicNode {
     pub pending: bool,
     #[serde(rename = "cpuModel")]
     pub cpu_model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub virtualization: Option<String>,
     #[serde(rename = "cores")]
     pub cores: i64,
     #[serde(rename = "arch")]
@@ -66,6 +68,8 @@ pub struct PublicNode {
     pub system: String,
     #[serde(rename = "cpu")]
     pub cpu: Option<f64>,
+    #[serde(rename = "cpuTemperatureC", skip_serializing_if = "Option::is_none")]
+    pub cpu_temperature_c: Option<f64>,
     #[serde(rename = "memory")]
     pub memory: Resource,
     #[serde(rename = "swap")]
@@ -78,6 +82,14 @@ pub struct PublicNode {
     pub last_seen_minutes: i64,
     #[serde(rename = "history", deserialize_with = "null_default")]
     pub history: Vec<f64>,
+}
+
+impl PublicNode {
+    pub fn mark_offline(&mut self) {
+        self.online = false;
+        self.latency_ms = None;
+        self.cpu_temperature_c = None;
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

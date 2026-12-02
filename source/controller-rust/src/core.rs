@@ -437,8 +437,7 @@ impl App {
         }
         for n in &mut data.nodes {
             if !n.demo {
-                n.public.online = false;
-                n.public.latency_ms = None;
+                n.public.mark_offline();
             }
         }
         let path = dir.join("app.key");
@@ -805,8 +804,7 @@ impl Inner {
                 0
             };
             if n.last_seen == 0 || t - n.last_seen > 15 {
-                n.public.online = false;
-                n.public.latency_ms = None;
+                n.public.mark_offline();
             }
             if n.latency_at == 0 || t - n.latency_at > 15 {
                 n.public.latency_ms = None;

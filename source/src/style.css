@@ -150,3 +150,9 @@
 #login-captcha-field:not([hidden]) { display: grid; gap: .45rem; }
 .login-captcha-image { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .login-captcha-image img { width: min(216px, 100%); height: auto; border-radius: .45rem; }
+
+.node-environment{display:flex;align-items:baseline;gap:6px;margin:3px 0 0 19px;font-size:11px;color:var(--muted)}
+.node-environment .environment-value{color:var(--text);overflow-wrap:anywhere}
+.cpu-readings{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
+.cpu-temperature{color:var(--muted);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.detail-chart .cpu-readings{justify-content:flex-end}

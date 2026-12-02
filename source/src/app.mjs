@@ -46,7 +46,26 @@ function statusBadge(node){const badge=el('span','status-badge'+(node.online?'':
 function meter(value,label){if(!finite(value)){const missing=el('div','metric-meter offline-meter');missing.setAttribute('role','img');missing.setAttribute('aria-label',label+'暂无数据');return missing;}const m=el('meter','metric-meter'+(value>=85?' warning':''));m.min=0;m.max=100;m.value=value;m.setAttribute('aria-label',label);m.setAttribute('aria-valuetext',value.toFixed(1)+'%');return m;}
 function resource(label,kind,values,online=true){const box=el('div','resource-block');const heading=el('span','metric-label');heading.append(icon(kind),document.createTextNode(label));const value=el('div','resource-value');value.append(document.createTextNode(online?display(values?.used):'—'),el('span','resource-total',values?.total>0?'/ '+display(values.total)+' GiB':''));const ratio=online&&values?percent(values.used,values.total):null;box.append(heading,value,meter(ratio,label+'使用率'));const caption=el('div','resource-caption');caption.append(el('span','',finite(ratio)?ratio.toFixed(1)+'%':online?'未启用':'暂无数据'),el('span','','已用 / 总量'));box.append(caption);return box;}
 function openButton(node,cls,text){const b=el('button',cls,text);b.type='button';b.dataset.node=node.id;b.setAttribute('aria-label',`查看 ${node.name} 详情`);b.addEventListener('click',()=>openDetail(node.id));return b;}
-function makeCard(node){const article=el('article','server-card'+(node.online?'':' is-offline'));article.dataset.id=node.id;article.setAttribute('aria-labelledby','title-'+node.id);const heading=el('div','card-heading');const flagWrap=el('span','flag-wrap');flagWrap.append(flag(node.code));const identity=el('div','node-identity');const title=el('h2','node-title');title.id='title-'+node.id;title.append(openButton(node,'',node.name));identity.append(title,el('p','node-location',locationLabel(node)));if(node.group||node.pinned)identity.append(el('p','node-group',(node.pinned?'置顶 · ':'')+(node.group||'未分组')));const badges=el('div','node-badges');badges.append(statusBadge(node),el('span','latency-badge'));heading.append(flagWrap,identity,badges);const hardware=el('div','hardware-row');const model=el('span','cpu-model',node.cpuModel);model.title=node.cpuModel;hardware.append(icon('cpu'),model,el('span','core-count',(node.cores||'—')+' vCPU'));const content=el('div','card-metrics');const footer=el('div','card-footer');const up=el('span','uptime');up.append(icon('clock'),document.createTextNode(node.online?'运行 '+node.uptime:(node.pending?'等待首次上报':'最后上报 '+node.lastSeenMinutes+' 分钟前')));const detail=openButton(node,'detail-link','详情');detail.append(icon('arrow'));footer.append(up,detail);article.append(heading,hardware,content,footer);patchLatencyBadge(article.querySelector('.latency-badge'),node);admin?.decorateCard(article,node);return article;}
+const environmentNames = new Map(Object.entries({
+ physical:'物理机', unknown:'未识别', 'vm-other':'虚拟机（类型未知）', 'container-other':'容器（类型未知）',
+ kvm:'KVM 虚拟机', qemu:'QEMU 虚拟机', vmware:'VMware 虚拟机', microsoft:'Hyper-V 虚拟机',
+ oracle:'VirtualBox 虚拟机', xen:'Xen 虚拟机', bhyve:'bhyve 虚拟机', parallels:'Parallels 虚拟机',
+ amazon:'Amazon EC2 虚拟机', google:'Google Compute Engine 虚拟机', apple:'Apple 虚拟机',
+ docker:'Docker 容器', podman:'Podman 容器', lxc:'LXC 容器', 'lxc-libvirt':'LXC（libvirt）容器',
+ openvz:'OpenVZ 容器', 'systemd-nspawn':'systemd-nspawn 容器', wsl:'WSL'
+}));
+function environmentLabel(id){
+ return id ? environmentNames.get(id) ?? id : '未上报';
+}
+function coreCount(node){
+ return (node.cores||'—')+' vCPU';
+}
+function environmentRow(node){
+ const row=el('p','node-environment');
+ row.append(el('span','','运行环境'),el('span','environment-value',environmentLabel(node.virtualization)));
+ return row;
+}
+function makeCard(node){const article=el('article','server-card'+(node.online?'':' is-offline'));article.dataset.id=node.id;article.setAttribute('aria-labelledby','title-'+node.id);const heading=el('div','card-heading');const flagWrap=el('span','flag-wrap');flagWrap.append(flag(node.code));const identity=el('div','node-identity');const title=el('h2','node-title');title.id='title-'+node.id;title.append(openButton(node,'',node.name));identity.append(title,el('p','node-location',locationLabel(node)));if(node.group||node.pinned)identity.append(el('p','node-group',(node.pinned?'置顶 · ':'')+(node.group||'未分组')));const badges=el('div','node-badges');badges.append(statusBadge(node),el('span','latency-badge'));heading.append(flagWrap,identity,badges);const hardware=el('div','hardware-row');const model=el('span','cpu-model',node.cpuModel);model.title=node.cpuModel;hardware.append(icon('cpu'),model,el('span','core-count',coreCount(node)));const content=el('div','card-metrics');const footer=el('div','card-footer');const up=el('span','uptime');up.append(icon('clock'),document.createTextNode(node.online?'运行 '+node.uptime:(node.pending?'等待首次上报':'最后上报 '+node.lastSeenMinutes+' 分钟前')));const detail=openButton(node,'detail-link','详情');detail.append(icon('arrow'));footer.append(up,detail);article.append(heading,hardware,environmentRow(node),content,footer);patchLatencyBadge(article.querySelector('.latency-badge'),node);admin?.decorateCard(article,node);return article;}
 function latencyReading(node){return node?.online&&finite(node.latencyMs)&&node.latencyMs>=0?Math.round(node.latencyMs)+' ms':'—';}
 function patchLatencyBadge(badge,node){
  if(!badge)return;
@@ -70,11 +89,19 @@ const nearViewport=new IntersectionObserver(entries=>{
  }
 });
 function setText(element,value){if(element.textContent!==value)element.textContent=value;}
+function patchCpuTemperature(element,node){
+ const c=node.cpuTemperatureC;
+ const available=node.online&&node.virtualization==='physical'&&finite(c)&&c>=-50&&c<=150;
+ if(element.hidden===available)element.hidden=!available;
+ setText(element,available?'温度 '+display(Math.round(c*10)/10)+'°C':'');
+}
 function buildMetrics(view){
  const {card,node}=view, content=card.querySelector('.card-metrics');
  const cpu=el('div','cpu-block'),amount=el('div'),value=el('div','cpu-value'),number=el('span');
  value.append(number);if(node.online)value.append(el('span','unit','%'));
- amount.append(el('span','metric-label','CPU 使用率'),value);
+ const label=el('div','cpu-readings'),temperature=el('span','cpu-temperature');
+ label.append(el('span','metric-label','CPU 使用率'),temperature);
+ amount.append(label,value);
  const chart=el('div',node.online?'sparkline live-chart':'sparkline-offline',node.online?'':'等待重新连接');
  const strip=el('div','chart-strip');if(node.online)chart.append(strip);cpu.append(amount,chart);
  const grid=el('div','resource-grid'),resources=[];
@@ -88,7 +115,7 @@ function buildMetrics(view){
  let swap;
  if(hasSwap(node)){const label=el('span','swap-label'),wrap=el('div','memory-swap');swap=el('span','swap-usage');label.append(icon('swap'),document.createTextNode('Swap'));wrap.append(label,swap);resources[0].row.classList.add('memory-resource');resources[0].row.append(wrap);}
  const net=networkUI.card(node);content.replaceChildren(cpu,grid,net);
- Object.assign(view,{number,value,strip,chart,resources,swap,net});
+ Object.assign(view,{number,value,temperature,strip,chart,resources,swap,net});
 }
 function plotHistory(view,samples,motion,at,defaultPeriod){
  const previous=view.history||[];
@@ -119,6 +146,8 @@ function updateMetrics(view){
  const period=n.demo?1000:3000;
  view.sampleAt=at;
  const painted=view.lastPainted;
+ if(!painted||painted.cpuTemperatureC!==n.cpuTemperatureC||painted.virtualization!==n.virtualization)
+  patchCpuTemperature(view.temperature,n);
  if(!painted||n.cpu!==painted.cpu){
   setText(view.number,n.online&&finite(n.cpu)?n.cpu.toFixed(1):'—');
   view.value.classList.toggle('warning',n.cpu>=85);
@@ -163,6 +192,7 @@ function patchCard(view,n,record){
  }
  if(view.node===n)return;
  const old=view.node;view.node=n;
+ if(old.virtualization!==n.virtualization)setText(view.environment,environmentLabel(n.virtualization));
  if(old.latencyMs!==n.latencyMs)patchLatencyBadge(view.latency,n);
  if(old.uptime!==n.uptime||old.lastSeenMinutes!==n.lastSeenMinutes){
   const text=n.online?'运行 '+n.uptime:n.pending?'等待首次上报':'最后上报 '+n.lastSeenMinutes+' 分钟前';
@@ -185,7 +215,7 @@ function syncCards(list){
   if(!v||v.admin!==isAdmin||!sameCard(v.node,n)){
    const card=makeCard(n);
    if(v){if(cursor===v.card)cursor=card;nearViewport.unobserve(v.card);visibleCards.delete(v);v.motion?.cancel();v.card.replaceWith(card);}
-   v={node:n,card,admin:isAdmin,latency:card.querySelector('.latency-badge'),uptime:card.querySelector('.uptime').lastChild,ip:card.querySelector('.admin-ip-row code')};cardViews.set(n.id,v);nearViewport.observe(card);
+   v={node:n,card,admin:isAdmin,environment:card.querySelector('.environment-value'),latency:card.querySelector('.latency-badge'),uptime:card.querySelector('.uptime').lastChild,ip:card.querySelector('.admin-ip-row code')};cardViews.set(n.id,v);nearViewport.observe(card);
   }
   if(v.card!==cursor)grid.insertBefore(v.card,cursor);
   cursor=v.card.nextElementSibling;
@@ -237,13 +267,14 @@ function createDetail(node){
  const titles=el('div'),title=el('h2'),location=el('p','node-location'),badge=statusBadge(node);
  title.id='dialog-title';titles.append(title,location);heading.append(flagWrap,titles,badge);
  const hardware=el('div','detail-hardware'),fields=[];
- for(const label of ['CPU 型号','核心 / 架构','操作系统','主控通讯延时','运行时间']){
+ for(const label of ['CPU 型号','核心 / 架构','操作系统','运行环境','主控通讯延时','运行时间']){
   const block=el('dl'),field=el('dd');block.append(el('dt','',label),field);
   if(label==='主控通讯延时')block.dataset.metric='latency';
   hardware.append(block);fields.push(field);
  }
  const chart=el('section','detail-chart'),chartHeader=el('div','section-heading'),reading=el('span');
- chartHeader.append(el('h3','','CPU 使用率'),reading);
+ const readings=el('span','cpu-readings'),temperature=el('span','cpu-temperature');
+ readings.append(reading,temperature);chartHeader.append(el('h3','','CPU 使用率'),readings);
  const viewport=el('div','live-chart'),strip=el('div','chart-strip'),graph={chart:viewport,strip};
  viewport.setAttribute('role','img');viewport.append(strip);
  const axis=el('div','chart-axis');axis.append(el('span','','最近 2 分钟'),el('span','','现在'));chart.append(chartHeader,viewport,axis);
@@ -266,8 +297,9 @@ function createDetail(node){
    badge.lastChild.data=n.pending?'待接入':n.online?'在线':'离线';
    chart.hidden=!n.online;notice.hidden=n.online;
   }
-  const hardwareValues=[n.cpuModel,n.cores+' vCPU · '+n.arch,n.system,latencyReading(n),n.online?n.uptime:'离线 · 等待上报'];
+  const hardwareValues=[n.cpuModel,coreCount(n)+' · '+n.arch,n.system,environmentLabel(n.virtualization),latencyReading(n),n.online?n.uptime:'离线 · 等待上报'];
   fields.forEach((field,i)=>setText(field,hardwareValues[i]));
+  patchCpuTemperature(temperature,n);
   if(n.online){
    const cpu=finite(n.cpu)?n.cpu.toFixed(1)+'%':'—';
    setText(reading,cpu+(n.demo?' · 演示趋势':' · 实时采样'));

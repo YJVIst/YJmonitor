@@ -459,8 +459,7 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
         }
     }
     for n in &mut b.data.nodes {
-        n.public.online = false;
-        n.public.latency_ms = None;
+        n.public.mark_offline();
         n.last_seen = 0;
     }
     b.auth.version = token();

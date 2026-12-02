@@ -44,7 +44,11 @@ pub struct Metrics {
     pub network: Vec<NetworkInterface>,
     pub latency_probe: bool,
     pub cpu: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_temperature_c: Option<f64>,
     pub cpu_model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub virtualization: Option<String>,
     pub cores: usize,
     pub arch: String,
     pub system: String,
@@ -59,6 +63,16 @@ pub struct Metrics {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_ips: Option<PublicIps>,
     pub version: String,
+}
+pub fn valid_cpu_temperature(celsius: f64) -> bool {
+    (-50.0..=150.0).contains(&celsius)
+}
+pub fn valid_virtualization_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 32
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
 }
 fn zero(v: &u64) -> bool {
     *v == 0
