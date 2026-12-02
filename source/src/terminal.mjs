@@ -38,6 +38,8 @@ function createSession(api,root,dialog,onClose,onState,getRecord){
    ws.onmessage=event=>{if(run!==generation)return;if(typeof event.data==='string'){let message;try{message=JSON.parse(event.data);}catch{stop();return;}if(message.type==='session'){shellSession=message.shellSession||'';return;}if(message.type==='file_result'){files?.receive(message);return;}if(message.type==='ready'){
     connected=true;reconnect.connected();claimFiles(message.transferSession);shellSession=message.shellSession||'';
     const writable=message.terminal!==false;term.options.disableStdin=!writable;
+    // The workspace can resize after authorization while SSH is still connecting.
+    if(writable)send(JSON.stringify({type:'resize',cols:term.cols,rows:term.rows}));
     keys.ready(writable);commandReady(writable);state('已连接',true);
     if(files){
      separateFiles=message.fileChannel===true;

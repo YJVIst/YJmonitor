@@ -33,7 +33,9 @@
 #terminal-dialog .terminal-main{min-height:0}
 #terminal-dialog .terminal-pane,#terminal-dialog .terminal-screen,#terminal-dialog .xterm-viewport,#terminal-dialog #terminal-mount{background:var(--terminal-background)!important}
 #terminal-dialog .terminal-pane{flex:1 1 0;min-height:100px}
-#terminal-dialog #terminal-mount{padding:14px 8px 8px 14px}
+/* FitAddon measures the mount. Keep the desktop inset outside that box. */
+#terminal-dialog[data-layout=desktop] .terminal-screen{padding:14px 8px 8px 14px}
+#terminal-dialog[data-layout=desktop] #terminal-mount{padding:0}
 #terminal-dialog .terminal-placeholder,#terminal-dialog .terminal-placeholder h3,#terminal-dialog .terminal-hint{color:#cddce6}
 #terminal-dialog .terminal-footer{padding:3px 10px;min-height:23px;background:#fff;color:#778691;border-top:1px solid #e1e7eb;font-size:10px}
 #terminal-dialog #terminal-footer-state{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -141,7 +143,7 @@
  #terminal-dialog .terminal-route-heading button{padding:2px 4px}
  #terminal-dialog #terminal-route-summary{order:3;width:100%}
  #terminal-dialog .file-navigation button{font-size:10px;padding:3px 6px}
- #terminal-dialog #terminal-mount{padding:6px 3px}
+ #terminal-dialog[data-layout=desktop] .terminal-screen{padding:6px 3px}
  #terminal-dialog .terminal-file-table .file-tree-target{max-width:220px}
  #terminal-dialog.is-compact-terminal #terminal-bottom,#terminal-dialog.is-compact-terminal #terminal-bottom-resizer{display:none}
  #terminal-dialog.is-compact-terminal .terminal-header{display:block}
