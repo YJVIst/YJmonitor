@@ -428,6 +428,7 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
                 use sha2::Digest;
                 let token = Zeroizing::new(token());
                 let next = NodeSecret {
+                    client_pins: old.client_pins.clone(),
                     token_hash: hex::encode(Sha256::digest(token.as_bytes())),
                     token: app
                         .seal(&format!("{id}:token"), token.as_bytes())
@@ -447,7 +448,7 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
                     id.clone(),
                     Transfer {
                         action: "reconfigure".into(),
-                        target: app.0.origin.clone(),
+                        target: app.agent_origin(),
                         state: "pending".into(),
                         message: "等待新主控发起 SSH 恢复".into(),
                         old,

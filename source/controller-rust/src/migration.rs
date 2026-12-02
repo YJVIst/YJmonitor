@@ -54,7 +54,7 @@ pub fn start_manage(app: &App, i: &mut Inner, id: &str, action: &str) -> ApiResu
             task_id: token(),
             updated_at: now(),
             action: action.into(),
-            target: app.0.origin.clone(),
+            target: app.agent_origin(),
             state: "pending".into(),
             message: "等待连接节点".into(),
             old,
@@ -77,6 +77,59 @@ pub async fn receive(_app: App, _c: Context, _body: Vec<u8>) -> ApiResult<ApiRep
     Err(ApiError::new(404, "恢复通过受限 SSH 通道执行"))
 }
 pub async fn tick(app: &App) {
+    if let Some(domain) = &app.0.agent_domain {
+        let mut i = app.lock();
+        if &i.ops.bound_agent_domain != domain {
+            // Finish active work before replacing its destination. One operations-file write
+            // commits both the durable migration queue and its target.
+            if i.ops.transfers.values().any(|t| t.state == "running") {
+                return;
+            }
+            let previous = i.ops.clone();
+            let target = app.agent_origin();
+            let ids: Vec<_> = i
+                .data
+                .nodes
+                .iter()
+                .filter(|n| !n.demo && !n.removing)
+                .map(|n| n.public.id.clone())
+                .collect();
+            for id in ids {
+                if let Some(old) = i
+                    .data
+                    .secrets
+                    .get(&id)
+                    .filter(|s| !s.token.is_empty())
+                    .cloned()
+                {
+                    if let Some(other) = i.ops.transfers.get(&id)
+                        && matches!(other.state.as_str(), "pending" | "retry")
+                        && other.action != "reconfigure"
+                    {
+                        i.ops = previous;
+                        return;
+                    }
+                    i.ops.transfers.insert(
+                        id,
+                        Transfer {
+                            task_id: token(),
+                            updated_at: now(),
+                            action: "reconfigure".into(),
+                            target: target.clone(),
+                            state: "pending".into(),
+                            old,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            i.ops.bound_agent_domain = domain.clone();
+            if operations::save(app, &i).is_err() {
+                i.ops = previous;
+                return;
+            }
+        }
+    }
     // Shared semaphore also bounds password deployments; fill at most two slots.
     for _ in 0..2 {
         start_next(app);
@@ -230,6 +283,10 @@ async fn manage(app: &App, node: &Node, task: &Transfer) -> Result<(), &'static 
         };
         let token = app.unseal(&format!("{}:token", node.public.id), &secret.token)?;
         request["config"] = json!({"node_id":node.public.id,"token":std::str::from_utf8(&token).map_err(|_|"节点凭据不可用")?,"ssh_port":node.port,"controller_url":task.target.replacen("https://","wss://",1)+"/api/agent"});
+        if app.0.agent_domain.is_some() && secret.client_pins.is_empty() {
+            let issued = crate::domains::install_config(app, &node.public.id, json!({}));
+            request["direct_enrollment"] = issued["certificateEnrollment"].clone();
+        }
         request["public_key"] = json!(secret.public_key);
         request["recovery_public"] = json!(secret.recovery_public);
     } else if task.action == "upgrade" {
@@ -300,7 +357,7 @@ pub async fn bootstrap(app: &App, node: &Node) -> Result<(), &'static str> {
     let bytes = deploy::fetch(app, arch).await?;
     let manifest = deploy::get(app, "stable.json", 16384).await?;
     let token = app.unseal(&format!("{}:token", node.public.id), &secret.token)?;
-    let config=serde_json::to_vec(&json!({"node_id":node.public.id,"token":std::str::from_utf8(&token).map_err(|_|"节点凭据不可用")?,"ssh_port":node.port,"controller_url":app.0.origin.replacen("https://","wss://",1)+"/api/agent"})).map_err(|_|"配置生成失败")?;
+    let config=serde_json::to_vec(&crate::domains::install_config(app, &node.public.id, json!({"node_id":node.public.id,"token":std::str::from_utf8(&token).map_err(|_|"节点凭据不可用")?,"ssh_port":node.port,"controller_url":app.agent_origin().replacen("https://","wss://",1)+"/api/agent"}))).map_err(|_|"配置生成失败")?;
     let archive = deploy::installation(
         &bytes,
         &config,

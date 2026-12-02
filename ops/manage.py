@@ -103,6 +103,8 @@ def backup():
   if running:command('systemctl','start',SERVICE)
  print('\n  备份已保存：'+str(target))
 def address():
+ if (pathlib.Path('/etc/systemd/system')/(NAME+'.service.d')/'95-direct-domains.conf').is_file():
+  print('请在面板设置的「域名绑定」中更换域名。');return
  c=settings();print('\n  当前地址  '+c['origin']+'\n  HTTPS 模式请先按文档配好反向代理。\n')
  value=input('  新的面板地址：').strip()
  if not value:return
@@ -123,6 +125,8 @@ def uninstall():
  if input('  输入 UNINSTALL 确认：')!='UNINSTALL':return
  import nginx_setup
  nginx_setup.unconfigure()
+ import domain_bindings
+ domain_bindings.disable()
  for service in [SERVICE,UPDATER_UNIT+'main.path',UPDATER_UNIT+'main.service']:
   subprocess.run(['systemctl','disable','--now',service],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
   (pathlib.Path('/etc/systemd/system')/service).unlink(missing_ok=True)
@@ -136,7 +140,7 @@ def main():
  if pathlib.Path(__file__).resolve().parents[1]!=ROOT:raise ValueError('请通过已安装的 sudo YJ 运行')
  os.umask(0o077);action=sys.argv[1] if len(sys.argv)>1 else 'summary'
  with open('/run/'+NAME+'-manage.lock','a') as lock:
-  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  fcntl.flock(lock,fcntl.LOCK_EX if action=='apply-domains' else fcntl.LOCK_EX|fcntl.LOCK_NB)
   if action=='configure' and len(sys.argv)==4:configure(sys.argv[2],sys.argv[3])
   elif action=='summary':summary()
   elif action in ('start','stop','restart'):command('systemctl',action,SERVICE);summary()
@@ -144,13 +148,27 @@ def main():
   elif action=='rollback':update(True)
   elif action=='backup':backup()
   elif action=='address':address()
-  elif action=='https':
+  elif action in ('domains-enable','domains-template'):
+   import domain_bindings as bindings,nginx_setup as nx
+   bindings.enable()
+   if action=='domains-template':
+    if len(sys.argv)!=4:raise ValueError('用法：sudo YJ domains-template 主域名 Agent副域名')
+    main,agent=bindings.domains(*sys.argv[2:])
+    nx.prepare();bindings.prepare_ca()
+    print('主站 HTTPS server 内加入：\ninclude '+str(bindings.direct_dir()/'proof.conf')+';\nlocation = /api/agent { return 404; }')
+    print('副域名仅 DNS，禁止启用代理或 CDN。在独立 HTTPS server 内加入：\n'+bindings.agent_server(agent,settings()['port'],False,managed=False))
+   command('systemctl','restart',SERVICE)
+  elif action in ('https','apply-domains'):
    import nginx_setup
    m=helper();cfg=trusted((UPDATER_CONF/'main.json'))
    work=m.BASE/cfg['name'];m.private(work)
    with (work/'lock').open('a') as update_lock:
     fcntl.flock(update_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    nginx_setup.setup(settings(),configure,STATE)
+    import domain_bindings
+    if action=='https':
+     domain_bindings.enable()
+     nginx_setup.setup(settings(),configure,STATE)
+    else:domain_bindings.apply_request(settings(),configure,STATE)
   elif action=='reset-mfa':reset_mfa()
   elif action=='uninstall':uninstall()
   else:raise ValueError('可用命令：summary/start/stop/restart/update/rollback/backup/address/https/reset-mfa/uninstall')

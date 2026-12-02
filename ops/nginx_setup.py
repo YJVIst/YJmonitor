@@ -905,57 +905,115 @@ def selinux_prepare(port):
             run(['semanage', 'fcontext', '-a', '-t', kind, pattern])
     run(['restorecon', '-RF', CONF, WEBROOT])
 
-def setup(settings, configure, state):
-    print('\n  配置 Nginx + HTTPS\n  ──────────────────────────────')
-    print('  请先将域名解析到本机；Cloudflare 橙云可以保持开启。')
-    print('  80 / 443 需可达；Cloudflare 回源模式使用 Full (strict)。')
-    print('  将申请 Let’s Encrypt 证书并自动续期；填写域名即同意其订阅协议。')
-    print('  https://letsencrypt.org/repository/\n')
-    domain = domain_name(input('  域名：'))
-    origin = 'https://' + domain
-    old_origin, port = settings['origin'], settings['port']
-    if type(port) is not int or not 1024 <= port <= 65535:
-        raise ValueError('现有面板端口无效')
-    if origin != old_origin:
-        if json.loads((state / 'nodes.json').read_text()).get('nodes', []):
-            raise ValueError('已有节点时请先通过后台迁移同步新地址，避免 Agent 失联')
-        if old_origin.startswith('https://'):
-            raise ValueError('已有 HTTPS 入口，请先按面板迁移流程更改访问地址后再配置对应域名')
+def verify_direct_dns(domain):
+    addresses = resolved(domain)
+    if any(ipaddress.ip_address(ip) in ipaddress.ip_network(cidr)
+           for ip in addresses for cidr in CF_RANGES):
+        raise ValueError('Agent 副域名解析到了 Cloudflare 代理地址；请关闭代理和 CDN，选择「仅 DNS」')
+    return addresses
+
+
+def verify_pair(main, agent, port, manual=False):
+    from domain_bindings import direct_dir
+    ca=direct_dir()
+    expected=(ca/'proof').read_bytes()
+    def probe(host, address, identity, path="/.well-known/yj-domain-binding"):
+        ctx=ssl.create_default_context()
+        if identity:ctx.load_cert_chain(ca/'probe.pem',ca/'probe.key')
+        with socket.create_connection((address,443),timeout=8) as raw:
+            with ctx.wrap_socket(raw,server_hostname=host) as peer:
+                peer.sendall(f'GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n'.encode())
+                response=http.client.HTTPResponse(peer)
+                response.begin()
+                return response.status,response.read(256)
+    for host, identity in ((main, False), (agent, True)):
+        addresses = sorted(verify_direct_dns(host) if identity else resolved(host))
+        for address in addresses if identity else addresses[:1]:
+            # Nginx reload returns before its new workers accept TLS handshakes.
+            deadline = time.monotonic() + 8
+            while True:
+                try:
+                    status, body = probe(host, address, identity)
+                    if status != 200 or body != expected:
+                        raise ValueError(f'{host} HTTPS 未到达本实例，请核对 DNS、证书和反向代理')
+                    break
+                except (OSError, ValueError):
+                    if time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.25)
+            if identity:
+                try:
+                    code, _ = probe(agent, address, False, "/api/agent")
+                except ssl.SSLError:
+                    continue
+                if code not in (400, 403, 496):
+                    raise ValueError('副域名未强制校验客户端证书，请关闭代理和 CDN 并配置 mTLS')
+
+
+def setup(settings, configure, state, pair=None):
+    import domain_bindings as bindings
+    print('\n  配置 Nginx、HTTPS、反向代理和证书自动续期')
+    print('  主域名用于看板，可使用 CDN。Agent 副域名用于 WSS 和 mTLS 验证。')
+    print('  副域名的 A/AAAA 必须直接指向源站，禁止启用代理或 CDN；Cloudflare 请选择「仅 DNS」（灰云）。')
+    print('  开放 80/443。申请 Let’s Encrypt 证书即同意 https://letsencrypt.org/repository/')
+    if pair is None:pair=(input('  站点主域名：'),input('  Agent 副域名（仅 DNS）：'))
+    domain,agent=bindings.domains(*pair)
+    origin='https://'+domain
+    old_origin,port=settings['origin'],settings['port']
+    if type(port) is not int or not 1024<=port<=65535:raise ValueError('现有面板端口无效')
     resolved(domain)
+    verify_direct_dns(agent)
     prepare()
-    previous = read_json(CONF / 'site.json') if (CONF / 'site.json').exists() else None
-    if previous and previous.get('domain') != domain:
-        raise ValueError('已有其他自动托管域名，请先按迁移文档处理，未覆盖旧站点')
-    nginx = discover_nginx()
+    previous=read_json(CONF/'site.json') if (CONF/'site.json').exists() else None
+    nginx=discover_nginx()
     busy_ports()
-    site = choose_site(nginx, domain, previous)
-    binary = ensure_certbot()
+    site=choose_site(nginx,domain,previous)
+    if choose_site(nginx,agent,previous)!=site:raise ValueError('虚拟主机配置目录不一致')
+    binary=ensure_certbot()
     selinux_prepare(port)
-    has_ipv6 = ipv6()
-    transaction, changed_origin = Transaction(), False
+    has_ipv6=ipv6()
+    bindings.prepare_ca()
+    old_methods={} if not previous else {previous['domain']:previous['method']}
+    if previous and previous.get('agent_domain'):old_methods[previous['agent_domain']]=previous['agent_method']
+    # Keep the previous Agent vhost during address migration so NATed/offline
+    # nodes can return on their original WSS link and receive the new address.
+    aliases={} if not previous else {nx:until for nx,until in previous.get('agent_aliases',{}).items() if until>time.time()}
+    if previous and previous.get('agent_domain') and previous['agent_domain']!=agent:
+        aliases[previous['agent_domain']]=int(time.time())+30*86400
+    for current in (domain,agent):aliases.pop(current,None)
+    for alias in aliases:choose_site(nginx,domain_name(alias),previous)
+    transaction, changed_origin=Transaction(),False
     timer_active = subprocess.run(['systemctl', 'is-enabled', '--quiet', TIMER],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     try:
-        if not previous or not certificate_valid(domain):
-            transaction.put(site, render(domain, port, False, has_ipv6), 0o644)
+        fresh=[name for name in (domain,agent) if name not in old_methods and name not in (previous or {}).get('agent_aliases',{})]
+        if fresh:
+            # Keep the serving vhosts until *both* replacement certificates exist.
+            content=site.read_text() if previous else ''
+            transaction.put(site,content+''.join(render(name,port,False,has_ipv6) for name in fresh),0o644)
             nginx_reload(nginx)
-        if previous and certificate_valid(domain, 30 * 86400):
-            method = previous['method']
-        else:
-            print('\n  正在验证域名并申请证书…')
-            method = issue(domain, binary, previous.get('method') if previous else None)
-        if pathlib.Path('/sys/fs/selinux/enforce').exists():
-            run(['restorecon', '-RF', CONF, WEBROOT])
-        if not certificate_valid(domain):
-            raise ValueError('证书、域名或有效期校验未通过')
-        content = render(domain, port, True, has_ipv6)
-        transaction.put(site, content, 0o644)
+        methods={}
+        for name in (domain,agent):
+            if name in old_methods and certificate_valid(name,30*86400):
+                methods[name]=old_methods[name]
+            else:
+                methods[name]=issue(name,binary,old_methods.get(name))
+            if not certificate_valid(name):raise ValueError('HTTPS 证书校验失败：'+name)
+        if pathlib.Path('/sys/fs/selinux/enforce').exists():run(['restorecon','-RF',CONF,WEBROOT])
+        content=render(domain,port,True,has_ipv6)
+        include='    include '+str(safe_nginx_path(CONF.parent/'agent-mtls'/domain))+'/server-*.conf;'
+        # Standalone TLS on the Agent vhost replaces any old single-host Agent location.
+        content=content.replace(include,f'    include {bindings.direct_dir()}/proof.conf;\n    location = /api/agent {{ return 404; }}')
+        content+=bindings.agent_server(agent,port,has_ipv6)
+        for alias in aliases:
+            content+=bindings.agent_server(alias,port,has_ipv6).replace('proxy_set_header Host '+alias+';', 'proxy_set_header Host '+agent+';')
+        transaction.put(site,content,0o644)
         nginx_reload(nginx)
-        if settings.get('listen') != '127.0.0.1:' + str(port) or old_origin != origin:
-            if origin != old_origin and json.loads((state / 'nodes.json').read_text()).get('nodes', []):
-                raise ValueError('配置期间新增了节点，请先迁移 Agent 地址后重试')
-            configure(origin, port)
-            changed_origin = True
+        verify_pair(domain,agent,port)
+        bindings.controller_config(transaction,agent)
+        if old_origin!=origin or settings.get('listen')!='127.0.0.1:'+str(port) or not previous or previous.get('agent_domain')!=agent:
+            changed_origin=True
+            configure(origin,port)
         for attempt in range(15):
             try:
                 local_https(domain)
@@ -966,7 +1024,7 @@ def setup(settings, configure, state):
                 time.sleep(0.2)
         nginx = discover_nginx(False)
         data = {'domain': domain, 'site': str(site), 'nginx': nginx, 'port': port,
-                'method': method, 'site_sha256': hashlib.sha256(content.encode()).hexdigest()}
+                'method': methods[domain], 'agent_domain':agent, 'agent_aliases':aliases, 'agent_method':methods[agent], 'site_sha256': hashlib.sha256(content.encode()).hexdigest()}
         transaction.put(CONF / 'site.json', json.dumps(data, ensure_ascii=False) + '\n')
         install_renewal(transaction)
     except BaseException as original:
@@ -990,7 +1048,8 @@ def setup(settings, configure, state):
         raise
     print('\n  已完成  ' + origin)
     print('  站点配置  ' + str(site))
-    print('  证书续期  每日检查两次 · ' + ('Cloudflare DNS' if method == 'cloudflare' else 'HTTP'))
+    print('  Agent 副域名  '+agent+'（仅 DNS，强制 mTLS）')
+    print('  两张 HTTPS 证书每日检查两次续期。')
     print('  主控监听  127.0.0.1:' + str(port))
     try:
         status, _ = public_get(domain, '/', True)
@@ -1010,7 +1069,7 @@ def unconfigure():
     data = read_json(record)
     nginx = discover_nginx(False)
     site = choose_site(nginx, domain_name(data['domain']), data)
-    units = [SYSTEMD / TIMER, SYSTEMD / NAME + '-https-renew.service']
+    units = [SYSTEMD / TIMER, SYSTEMD / (NAME + '-https-renew.service')]
     for path in units:
         if path.exists() and not trusted(path).read_text().startswith('# Managed by Yuji Probe HTTPS.\n'):
             raise ValueError('续期服务已被手动替换，未删除：' + str(path))
@@ -1042,16 +1101,28 @@ def renew():
     binary = VENV / 'bin' / 'certbot'
     trusted(binary)
     parents_safe(binary.parent)
-    cert, _ = cert_paths(domain)
-    before = hashlib.sha256(cert.read_bytes()).digest() if cert.is_file() else None
-    certbot_run(certbot_args(binary) + ['renew', '--cert-name', cert_name(domain),
-                                      '--no-random-sleep-on-renew', '--quiet'])
+    domains=[domain]
+    if data.get('agent_domain'):domains.append(domain_name(data['agent_domain']))
+    domains.extend(domain_name(h) for h in data.get('agent_aliases',{}))
+    # A later certificate may fail after an earlier one has been replaced.
+    # Persist the last successfully loaded digest so the next run retries reload.
+    stamp = CONF/'loaded-certificates.json'
+    before = {host: hashlib.sha256(cert_paths(host)[0].read_bytes()).hexdigest()
+              for host in domains if cert_paths(host)[0].is_file()}
+    previous = read_json(stamp) if stamp.exists() else before
+    if not stamp.exists():
+        write(stamp,json.dumps(previous))
+    for host in domains:
+        choose_site(nginx,host,data)
+        certbot_run(certbot_args(binary)+['renew','--cert-name',cert_name(host),'--no-random-sleep-on-renew','--quiet'])
+        if not certificate_valid(host):
+            raise ValueError('续期后证书检查失败：'+host)
     if pathlib.Path('/sys/fs/selinux/enforce').exists():
-        run(['restorecon', '-RF', CONF, WEBROOT])
-    if not certificate_valid(domain):
-        raise ValueError('续期后证书检查失败，未重载 Nginx')
-    if hashlib.sha256(cert.read_bytes()).digest() != before:
+        run(['restorecon','-RF',CONF,WEBROOT])
+    current = {host: hashlib.sha256(cert_paths(host)[0].read_bytes()).hexdigest() for host in domains}
+    if current != previous:
         nginx_reload(nginx)
+        write(stamp,json.dumps(current))
     else:
         print('证书仍有效，无需续期或重载 Nginx。')
 

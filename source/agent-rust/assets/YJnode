@@ -1,0 +1,465 @@
+#!/usr/bin/python3 -I
+# YJmonitor managed node menu
+"""Local operator menu for YJmonitor systemd Agents."""
+import base64
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+BASE = 'vistart-probe-agent'
+TEST = 'vistart-probe-test-agent'
+DEV = 'yjmonitor-dev-agent'
+SYSTEMD = Path('/etc/systemd/system')
+MENU = Path('/usr/local/bin/YJnode')
+MARKER = b'# YJmonitor managed node menu\n'
+LOCK = Path('/run/YJnode.lock')
+
+
+def managed(name):
+    return bool(re.fullmatch(r'vistart-probe-(?:test-)?agent(?:-[0-9a-f]{16})?', name))
+
+
+def read_file(path, limit=16384, root=False):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as f:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit
+                or (root and (st.st_uid or st.st_mode & 0o022))):
+            raise ValueError(f'文件权限或格式异常：{path}')
+        data = f.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError(f'文件过大：{path}')
+        return data
+
+
+def root_dir(path):
+    st = path.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid or st.st_mode & 0o022:
+        raise ValueError(f'目录权限异常：{path}')
+
+
+def safe_url(value, scheme):
+    try:
+        u = urlsplit(value)
+        if (u.scheme == scheme and u.hostname and not (u.username or u.password or u.query or u.fragment)
+                and u.path in (('/api/agent',) if scheme == 'wss' else ('', '/'))
+                and re.fullmatch(r'[a-zA-Z0-9.:\[\]-]+', u.netloc) and u.port != 0):
+            return u.geturl()
+    except (TypeError, ValueError):
+        pass
+    return ''
+
+
+def installed():
+    names = {p.name[:-8] for p in SYSTEMD.glob('*.service')
+             if (managed(p.name[:-8]) or p.name[:-8] == DEV) and not p.is_symlink()}
+    for folder in Path('/opt').glob('vistart-probe-*agent*'):
+        name = folder.name
+        if (managed(name) and not folder.is_symlink() and (folder / 'agent').is_file()
+                and (Path('/var/lib') / name / 'config.json').is_file()):
+            names.add(name)
+    return sorted(names)
+
+
+def json_info(path):
+    try:
+        value = json.loads(read_file(path))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def info(name):
+    state = Path('/var/lib') / name
+    config = json_info(state / 'config.json')
+    health = json_info(state / 'agent.health')
+    endpoint = safe_url(config.get('controller_url', ''), 'wss')
+    node = config.get('node_id', '')
+    current = endpoint and node and health.get('node_id') == node and health.get('controller_url') == endpoint
+    at = health.get('at') if current else None
+    active = subprocess.run(['systemctl', 'is-active', '--quiet', name + '.service']).returncode == 0
+    fresh = active and isinstance(at, int) and 0 <= time.time() - at <= 90
+    site = safe_url(health.get('panel_origin', '') if current else '', 'https')
+    if not site:
+        site = safe_url(config.get('panel_origin', ''), 'https')
+    return {'unit': name, 'endpoint': endpoint or '未知', 'site': site, 'node': node
+            if isinstance(node, str) and re.fullmatch('[A-Za-z0-9_-]{8,64}', node) else '未知',
+            'status': '上报正常' if fresh else ('运行中，等待上报确认' if active else '已停止'),
+            'at': time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(at))
+            if isinstance(at, int) and 0 < at <= time.time() + 60 else '暂无'}
+
+
+def show(names):
+    if not names:
+        print('本机未发现 YJmonitor Agent。')
+    snapshot = {n: info(n) for n in names}
+    for index, (name, item) in enumerate(snapshot.items(), 1):
+        print(f"{index}. {item['endpoint']}  [{item['status']}]")
+        if item['site']:
+            print(f"   主控面板  {item['site']}")
+        print(f"   服务  {name}    节点 ID  {item['node']}    最近确认  {item['at']}")
+    return snapshot
+
+
+def select(names):
+    value = input('请选择实例编号（0 返回）：').strip()
+    if value.isascii() and value.isdecimal() and 1 <= int(value) <= len(names):
+        return names[int(value) - 1]
+    if value != '0':
+        print('无效编号。')
+
+
+@contextlib.contextmanager
+def locked(path):
+    fd = os.open(path, os.O_NOFOLLOW | os.O_CREAT | os.O_RDWR, 0o600)
+    with os.fdopen(fd, 'r+') as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_nlink != 1:
+            raise ValueError('实例管理锁异常')
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def edit_keys(user, keys=None, *, inspect=False):
+    # The SSH account may own its home. Pin the directory FD throughout replacement.
+    home = Path(user.pw_dir)
+    if home.resolve() != home:
+        raise ValueError('SSH 主目录路径异常')
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        homefd = os.open(home, flags)
+        try:
+            dirfd = os.open('.ssh', flags, dir_fd=homefd)
+        finally:
+            os.close(homefd)
+    except FileNotFoundError:
+        return
+    try:
+        try:
+            fd = os.open('authorized_keys', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirfd)
+        except FileNotFoundError:
+            return
+        with os.fdopen(fd, 'rb') as src:
+            st = os.fstat(src.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 1024 * 1024:
+                raise ValueError('SSH 公钥文件异常')
+            raw = src.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                raise ValueError('SSH 公钥文件过大')
+            lines = raw.splitlines(keepends=True)
+        def entry(line):
+            parts = line.split()
+            if b'ssh-ed25519' not in parts or parts[-1] not in (
+                    b'vistart-probe-managed', b'vistart-probe-test-managed',
+                    b'vistart-probe-recovery', b'vistart-probe-test-recovery'):
+                return None
+            index = parts.index(b'ssh-ed25519')
+            if index + 2 >= len(parts):
+                return None
+            # Only remove the exact managed forms. An operator may deliberately
+            # authorize the same public key under different restrictions.
+            if parts[-1].endswith(b'-managed'):
+                if (index != 1 or parts[0] != b'from="127.0.0.1,::1",no-agent-forwarding,no-port-forwarding,no-X11-forwarding'
+                        or any(p != parts[-1] for p in parts[index+2:])):
+                    return None
+            elif inspect or not (line.startswith(b'restrict,command="') and b' --manage -config /var/lib/vistart-probe-' in line):
+                return None
+            return parts[index + 1]
+        if inspect:
+            return {k for line in lines if (k := entry(line))}
+        kept = [line for line in lines if entry(line) not in keys]
+        if len(kept) == len(lines):
+            return
+        tmp = '.yjnode-' + os.urandom(16).hex()
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dirfd)
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                os.fchown(f.fileno(), user.pw_uid, user.pw_gid)
+                f.writelines(kept)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, 'authorized_keys', src_dir_fd=dirfd, dst_dir_fd=dirfd)
+            os.fsync(dirfd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(tmp, dir_fd=dirfd)
+    finally:
+        os.close(dirfd)
+
+
+def recorded_keys(meta):
+    user = pwd.getpwuid(meta['ssh_uid'])
+    if user.pw_dir != meta['ssh_home'] or user.pw_gid != meta['ssh_gid']:
+        raise ValueError('SSH 账号和安装记录不匹配')
+    keys = set()
+    for field in ('public_key', 'recovery_public'):
+        parts = meta[field].split()
+        if len(parts) < 2 or parts[0] != 'ssh-ed25519' or not re.fullmatch('[A-Za-z0-9+/=]+', parts[1]):
+            raise ValueError('实例公钥记录异常')
+        keys.add(parts[1].encode())
+    return user, keys
+
+
+def legacy_keys(name):
+    reserved = set()
+    unknown_peer = False
+    for other in installed():
+        if other == name:
+            continue
+        meta = Path('/opt') / other / 'management.json'
+        if meta.exists():
+            _, keys = recorded_keys(json.loads(read_file(meta, root=True)))
+            reserved.update(keys)
+        else:
+            unknown_peer = True
+    candidates = []
+    seen = set()
+    for user in pwd.getpwall():
+        directory = Path(user.pw_dir)
+        if (directory in seen or not directory.is_absolute() or directory.resolve() != directory
+                or not (directory / '.ssh' / 'authorized_keys').exists()):
+            continue
+        seen.add(directory)
+        keys = edit_keys(user, inspect=True) or set()
+        candidates.extend((user, k) for k in sorted(keys - reserved))
+    if len(candidates) == 1 and not unknown_peer:
+        return candidates
+    if candidates:
+        print('旧版没有登记 SSH 公钥归属。请选择属于当前实例的公钥编号（空格分隔，回车保留）：')
+        for idx, (user, key) in enumerate(candidates, 1):
+            fp = base64.b64encode(hashlib.sha256(base64.b64decode(key, validate=True)).digest()).rstrip(b'=').decode()
+            print(f'{idx}. {user.pw_name}  SHA256:{fp}')
+        choices = input('编号：').split()
+        if any(not c.isascii() or not c.isdecimal() or not 1 <= int(c) <= len(candidates) for c in choices):
+            raise ValueError('公钥编号无效')
+        if len(set(choices)) < len(candidates):
+            print('未选中的公钥保留在原 SSH 账号。')
+        return [candidates[int(c)-1] for c in set(choices)]
+    return []
+
+
+def remove(name, selected_keys):
+    if name not in installed():
+        raise ValueError('实例已变化，请重新选择')
+    unit = SYSTEMD / (name + '.service')
+    has_unit = unit.exists()
+    contents = read_file(unit, root=True).decode().splitlines() if has_unit else []
+    cmd = ('/opt/yjmonitor-dev/agent/agent-dual-stack.dev' if name == DEV else f'/opt/{name}/agent')
+    if has_unit and f'ExecStart={cmd} -config /var/lib/{name}/config.json' not in contents:
+        raise ValueError('服务启动路径与已知 Agent 安装布局不符')
+    state = Path('/var/lib') / name
+    install = Path('/opt') / name
+    dev = name == DEV
+    # The private state symlink is created by systemd DynamicUser for the dev service.
+    if dev and state.is_symlink() and state.resolve() == Path('/var/lib/private') / name:
+        state = state.resolve()
+    if state.is_symlink() or install.is_symlink():
+        raise ValueError('实例目录路径异常')
+    drops = unit.with_name(unit.name + '.d')
+    if drops.exists():
+        root_dir(drops)
+    with contextlib.ExitStack() as stack:
+        meta = None
+        if not dev and install.exists():
+            root_dir(install)
+            stack.enter_context(locked(install / 'manage.lock'))
+            if (install / 'management.json').exists():
+                meta = json.loads(read_file(install / 'management.json', root=True))
+        identity = None
+        drop = drops / '95-direct-identity.conf'
+        if drop.exists():
+            found = re.search(rb'^Environment=YJ_AGENT_MTLS_IDENTITY=(/etc/vistart-probe-agent-identities/[a-f0-9]{64})$',
+                              read_file(drop, root=True), re.M)
+            if found:
+                identity = Path(found[1].decode())
+        keys = []
+        if meta:
+            user, owned = recorded_keys(meta)
+            keys.append((user, owned))
+        elif not dev and not (install / 'agent.manifest').exists():
+            keys = [(pwd.getpwnam(user), {key.encode('ascii')}) for user, key in selected_keys]
+        if has_unit:
+            subprocess.run(['systemctl', 'disable', '--now', unit.name], check=True)
+        elif subprocess.run(['systemctl', 'is-active', '--quiet', unit.name]).returncode == 0:
+            subprocess.run(['systemctl', 'stop', unit.name], check=True)
+        for user, owned in keys:
+            edit_keys(user, owned)
+        for f in ('config.json', 'agent.health', 'config.next', 'config.json.next'):
+            (state / f).unlink(missing_ok=True)
+        if dev:
+            (Path('/etc') / name / 'config.json').unlink(missing_ok=True)
+        else:
+            for f in ('agent', 'agent.manifest', 'agent.previous', 'agent.previous.manifest', 'agent.next', 'agent.rollback'):
+                (install / f).unlink(missing_ok=True)
+            legacy = {BASE: 'vistart-probe-recovery', TEST: 'vistart-probe-test-recovery'}
+            (Path('/etc/sudoers.d') / legacy.get(name, name + '-recovery')).unlink(missing_ok=True)
+        if identity and identity.exists():
+            root_dir(identity.parent)
+            root_dir(identity)
+            for f in ('client.key', 'client.pem'):
+                (identity / f).unlink(missing_ok=True)
+            identity.rmdir()
+        if drops.exists():
+            for f in drops.glob('*.conf'):
+                f.unlink()
+            with contextlib.suppress(OSError):
+                drops.rmdir()
+        if not dev:
+            for f in ('management.json', 'manage.lock'):
+                (install / f).unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                install.rmdir()
+        unit.unlink(missing_ok=True)
+    subprocess.run(['systemctl', 'daemon-reload'], check=True)
+    with contextlib.suppress(OSError):
+        state.rmdir()
+    # Named accounts are created solely for one instance. The legacy service
+    # account may outlive individual agents or have been provided by the operator.
+    if managed(name) and name not in (BASE, TEST):
+        account = 'yjagent-' + name[-16:]
+        try:
+            user = pwd.getpwnam(account)
+        except KeyError:
+            pass
+        else:
+            if user.pw_dir == str(state) and user.pw_shell == '/usr/sbin/nologin' and user.pw_uid:
+                subprocess.run(['userdel', account], check=True)
+    print('已卸载 ' + name)
+
+
+def apply_removal():
+    # This worker only consumes a private job staged by a local root operator.
+    directory = Path(__file__).resolve().parent
+    if directory.parent != Path('/run') or not re.fullmatch(r'yjnode-remove-[a-z0-9_]{8}', directory.name):
+        raise ValueError('无效的本机卸载任务')
+    root_dir(directory)
+    try:
+        job = json.loads(read_file(directory/'targets', 1024 * 1024, root=True))
+        with locked(LOCK):
+            names = installed()
+            if job['all'] and names != [row['unit'] for row in job['targets']]:
+                raise ValueError('实例列表已变化，请重新选择')
+            for row in job['targets']:
+                name = row['unit']
+                if name not in names:
+                    raise ValueError('实例已变化，请重新选择')
+                current = info(name)
+                if (row['node'], row['endpoint']) != (current['node'], current['endpoint']):
+                    raise ValueError('节点或上报地址已变化，请重新选择')
+            failed = False
+            for row in job['targets']:
+                try:
+                    remove(row['unit'], row['keys'])
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+                    print(f"{row['unit']} 卸载未完成：{error}", file=sys.stderr)
+                    failed = True
+            if not installed():
+                if MENU.is_file() and MARKER in read_file(MENU, 131072, root=True).splitlines(keepends=True)[:3]:
+                    MENU.unlink()
+                print('本机已无 Agent。')
+            if failed:
+                raise ValueError('部分实例需要重新检查')
+    finally:
+        (directory/'targets').unlink(missing_ok=True)
+        (directory/'YJnode').unlink(missing_ok=True)
+        directory.rmdir()
+
+
+def submit_removal(expected, all_instances):
+    rows = []
+    for name, item in expected:
+        folder = Path('/opt')/name
+        keys = []
+        if managed(name) and not (folder/'management.json').exists() and not (folder/'agent.manifest').exists():
+            keys = [(user.pw_name, key.decode('ascii')) for user, key in legacy_keys(name)]
+        rows.append({'unit':name,'node':item['node'],'endpoint':item['endpoint'],'keys':keys})
+    directory = Path(tempfile.mkdtemp(prefix='yjnode-remove-',dir='/run'))
+    script, targets = directory/'YJnode', directory/'targets'
+    try:
+        script.write_bytes(Path(__file__).read_bytes())
+        targets.write_text(json.dumps({'all':all_instances,'targets':rows}))
+        unit = directory.name+'.service'
+        print(f'本机执行卸载。查看任务日志：journalctl -u {unit}', flush=True)
+        # The service owns the work even if removing this very Agent disconnects
+        # the web terminal. All prompts have already been answered locally.
+        result = subprocess.run(['systemd-run','--quiet','--wait','--collect','--unit='+unit,
+                                 '--property=StandardOutput=journal','--property=StandardError=journal',
+                                 '/usr/bin/python3','-I',str(script),'--apply'])
+        subprocess.run(['journalctl','--no-pager','-o','cat','-u',unit])
+        if result.returncode:
+            print('卸载任务未全部完成，请查看上述日志。',file=sys.stderr)
+    except (OSError, ValueError):
+        script.unlink(missing_ok=True)
+        targets.unlink(missing_ok=True)
+        directory.rmdir()
+        raise
+
+
+def main():
+    os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
+    os.umask(0o077)
+    if os.geteuid():
+        raise SystemExit('请使用 sudo YJnode。')
+    if sys.argv[1:] == ['--apply']:
+        apply_removal()
+        return
+    if sys.argv[1:] == ['list']:
+        show(installed())
+        return
+    if sys.argv[1:]:
+        raise SystemExit('用法：YJnode 或 YJnode list')
+    while True:
+        names = installed()
+        print('\nYJmonitor 被控管理')
+        snapshot = show(names)
+        print('\n1 刷新连接信息    2 查看实例日志    3 卸载指定实例    4 卸载全部实例    5 实时日志    0 退出')
+        action = input('请选择：').strip()
+        if action == '0':
+            return
+        if action == '1' or not names:
+            continue
+        if action not in ('2', '3', '4', '5'):
+            print('无效选项。')
+            continue
+        targets = names if action == '4' else [select(names)]
+        if not targets[0]:
+            continue
+        if action in ('2', '5'):
+            args = ['journalctl', '--no-pager', '-n', '100', '-u', targets[0] + '.service']
+            if action == '5':
+                print('按 Ctrl+C 返回菜单。', flush=True)
+                args.append('--follow')
+            with contextlib.suppress(KeyboardInterrupt):
+                subprocess.run(args)
+            continue
+        # Re-check the identity that was displayed before acting on a numbered choice.
+        expected = [(n, snapshot[n]) for n in targets]
+        for n, item in expected:
+            print(f"将卸载 {n}  {item['endpoint']}  {item['node']}")
+        confirm = 'ALL' if action == '4' else 'YES'
+        if input(f'输入 {confirm} 确认卸载，其他输入取消：').strip() != confirm:
+            print('已取消。')
+            continue
+        submit_removal(expected, action == '4')
+        if not installed():
+            return
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit('操作未完成：' + str(error))

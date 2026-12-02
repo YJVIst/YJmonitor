@@ -240,6 +240,8 @@ pub struct Audit {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NodeSecret {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_pins: Vec<String>,
     pub recovery_key: String,
     pub derived_recovery: bool,
     pub recovery_public: String,

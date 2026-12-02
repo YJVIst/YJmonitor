@@ -29,6 +29,8 @@ struct Request {
     #[serde(default)]
     config: Option<Config>,
     #[serde(default)]
+    direct_enrollment: Option<serde_json::Value>,
+    #[serde(default)]
     public_key: String,
     #[serde(default)]
     recovery_public: String,
@@ -115,17 +117,28 @@ fn key(s: &str) -> Result<String> {
     Ok(format!("{} {}", parts[0], parts[1]))
 }
 fn layout(path: &Path) -> Result<(PathBuf, String)> {
-    match path.to_str() {
-        Some("/var/lib/vistart-probe-agent/config.json") => Ok((
-            "/opt/vistart-probe-agent".into(),
-            "vistart-probe-agent.service".into(),
-        )),
-        Some("/var/lib/vistart-probe-test-agent/config.json") => Ok((
-            "/opt/vistart-probe-test-agent".into(),
-            "vistart-probe-test-agent.service".into(),
-        )),
-        _ => Err("unrecognized managed installation"),
+    let state = path.parent().ok_or("unrecognized managed installation")?;
+    let name = state
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or("unrecognized managed installation")?;
+    let permitted = ["vistart-probe-agent", "vistart-probe-test-agent"]
+        .iter()
+        .any(|base| {
+            name == *base
+                || name
+                    .strip_prefix(base)
+                    .and_then(|s| s.strip_prefix('-'))
+                    .is_some_and(|s| {
+                        s.len() == 16
+                            && s.bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    })
+        });
+    if !permitted || path != Path::new("/var/lib").join(name).join("config.json") {
+        return Err("unrecognized managed installation");
     }
+    Ok((Path::new("/opt").join(name), format!("{name}.service")))
 }
 fn command(service: &str, action: &str) -> Result<()> {
     if !Command::new("/usr/bin/systemctl")
@@ -236,11 +249,11 @@ fn edit_keys(
         } else {
             "/usr/bin/sudo -n "
         };
-        let config = if install.ends_with("vistart-probe-test-agent") {
-            "/var/lib/vistart-probe-test-agent/config.json"
-        } else {
-            "/var/lib/vistart-probe-agent/config.json"
-        };
+        let name = install
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid installation")?;
+        let config = format!("/var/lib/{name}/config.json");
         lines.push(format!("restrict,command=\"{sudo}{}/agent --manage -config {config}\" {recovery} vistart-probe-recovery",install.display()));
     }
     write_keys(meta, format!("{}\n", lines.join("\n")).as_bytes())?;
@@ -299,11 +312,109 @@ fn hex_digest(raw: &[u8]) -> String {
         .map(|v| format!("{v:02x}"))
         .collect()
 }
+// Only the authenticated recovery operation can stage an identity. Restore the
+// previous drop-in if the same host fails to acknowledge the new WSS address.
+fn direct_identity(
+    value: &serde_json::Value,
+    node: &str,
+    unit: &str,
+    gid: u32,
+) -> Result<(PathBuf, Option<Vec<u8>>)> {
+    use std::process::{Command, Stdio};
+    let folder = Path::new("/etc/systemd/system").join(format!("{unit}.d"));
+    if !folder.exists() {
+        fs::create_dir(&folder).map_err(|_| "cannot create service drop-in directory")?;
+    }
+    let meta = fs::symlink_metadata(&folder).map_err(|_| "invalid drop-in directory")?;
+    if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err("invalid drop-in directory");
+    }
+    let path = folder.join("95-direct-identity.conf");
+    let previous = match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0 && m.len() < 4096 => {
+            Some(fs::read(&path).map_err(|_| "cannot read previous identity")?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => return Err("invalid previous identity"),
+    };
+    let code = concat!(
+        include_str!("../assets/direct-identity.py"),
+        "\nimport sys\nr=json.load(sys.stdin)\nprint(issue_identity(r['enrollment'],r['node'],r['gid']))\n"
+    );
+    let mut child = Command::new("python3")
+        .args(["-c", code])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "certificate enrollment unavailable")?;
+    serde_json::to_writer(
+        child.stdin.take().ok_or("enrollment input unavailable")?,
+        &serde_json::json!({"node":node,"enrollment":value,"gid":gid}),
+    )
+    .map_err(|_| "certificate enrollment input failed")?;
+    let result = child
+        .wait_with_output()
+        .map_err(|_| "certificate enrollment failed")?;
+    let identity = std::str::from_utf8(&result.stdout)
+        .map_err(|_| "invalid identity path")?
+        .trim();
+    if !result.status.success()
+        || !identity
+            .strip_prefix("/etc/vistart-probe-agent-identities/")
+            .is_some_and(|v| v.len() == 64 && v.bytes().all(|c| c.is_ascii_hexdigit()))
+    {
+        return Err("certificate enrollment failed");
+    }
+    atomic(
+        &path,
+        format!("[Service]\nEnvironment=YJ_AGENT_MTLS_IDENTITY={identity}\n").as_bytes(),
+        0o644,
+    )?;
+    Ok((path, previous))
+}
+pub fn install_node_menu() -> Result<()> {
+    if !rustix::process::geteuid().is_root() {
+        return Err("root privileges required");
+    }
+    let dir = Path::new("/usr/local/bin");
+    fs::create_dir_all(dir).map_err(|_| "command directory unavailable")?;
+    let st = fs::symlink_metadata(dir).map_err(|_| "command directory unavailable")?;
+    if !st.is_dir() || st.uid() != 0 || st.mode() & 0o022 != 0 {
+        return Err("unsafe command directory");
+    }
+    let path = dir.join("YJnode");
+    match fs::symlink_metadata(&path) {
+        Ok(st) if st.is_file() && st.uid() == 0 && st.mode() & 0o022 == 0 && st.len() < 131072 => {
+            let raw = fs::read(&path).map_err(|_| "cannot read YJnode")?;
+            if !raw.starts_with(b"#!/usr/bin/python3 -I\n# YJmonitor managed node menu\n") {
+                return Err("existing YJnode belongs to another installation");
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err("existing YJnode belongs to another installation"),
+    }
+    atomic(&path, include_bytes!("../assets/YJnode"), 0o755)
+}
+
 pub fn run(path: &Path) -> Result<()> {
     if !rustix::process::geteuid().is_root() {
         return Err("root privileges required");
     }
     let (install, unit) = layout(path)?;
+    let global = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open("/run/YJnode.lock")
+        .map_err(|_| "management lock unavailable")?;
+    rustix::fs::flock(
+        &global,
+        rustix::fs::FlockOperation::NonBlockingLockExclusive,
+    )
+    .map_err(|_| "management already in progress")?;
     let meta_path = install.join("management.json");
     let stat = fs::symlink_metadata(&meta_path).map_err(|_| "managed recovery is not installed")?;
     if stat.uid() != 0 || stat.mode() & 0o022 != 0 || stat.len() > 16384 || !stat.is_file() {
@@ -357,7 +468,23 @@ pub fn run(path: &Path) -> Result<()> {
             let before = stamp();
             let raw = serde_json::to_vec(&next).map_err(|_| "configuration invalid")?;
             let previous_keys = edit_keys(&meta, &install, &public, &recovery, false)?;
+            let mut identity = None;
             let result = (|| {
+                if let Some(enrollment) = request.direct_enrollment {
+                    identity = Some(direct_identity(
+                        &enrollment,
+                        &next.node_id,
+                        &unit,
+                        attrs.gid(),
+                    )?);
+                    if !std::process::Command::new("systemctl")
+                        .arg("daemon-reload")
+                        .status()
+                        .is_ok_and(|s| s.success())
+                    {
+                        return Err("systemd reload failed");
+                    }
+                }
                 restore_file(path, &raw, 0o600, attrs.uid(), attrs.gid())?;
                 let newmeta = Installed {
                     public_key: public,
@@ -373,6 +500,16 @@ pub fn run(path: &Path) -> Result<()> {
                 wait_health(path, &next, before, None)
             })();
             if result.is_err() {
+                if let Some((p, old)) = identity {
+                    if let Some(raw) = old {
+                        let _ = atomic(&p, &raw, 0o644);
+                    } else {
+                        let _ = fs::remove_file(p);
+                    }
+                    let _ = std::process::Command::new("systemctl")
+                        .arg("daemon-reload")
+                        .status();
+                }
                 let _ = restore_file(path, &old_config, 0o600, attrs.uid(), attrs.gid());
                 let _ = write_keys(&meta, &previous_keys);
                 let _ = atomic(&meta_path, &raw_meta, 0o600);
@@ -381,6 +518,7 @@ pub fn run(path: &Path) -> Result<()> {
             }
         }
         "terminal-prepare" => {
+            install_node_menu()?;
             let script = "set -eu; export PATH=/usr/sbin:/usr/bin:/sbin:/bin; command -v tmux >/dev/null && exit 0; if command -v apt-get >/dev/null; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends tmux >/dev/null 2>&1; elif command -v dnf >/dev/null; then dnf install -y -q tmux >/dev/null 2>&1; else exit 73; fi; command -v tmux >/dev/null";
             if !Command::new("/usr/bin/timeout")
                 .args(["150", "/bin/sh", "-c", script])
@@ -466,21 +604,23 @@ fn constant(a: &[u8], b: &[u8]) -> bool {
     a.ct_eq(b).into()
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct HealthAck {
+    panel_origin: Option<std::sync::Arc<str>>,
     generation: u64,
     received: std::time::Instant,
     at: u64,
 }
 impl HealthAck {
-    pub fn new(generation: u64) -> Self {
+    pub fn new(generation: u64, panel_origin: Option<std::sync::Arc<str>>) -> Self {
         Self {
             generation,
+            panel_origin,
             received: std::time::Instant::now(),
             at: stamp(),
         }
     }
-    fn due(self, previous: Option<Self>) -> bool {
+    fn due(&self, previous: Option<&Self>) -> bool {
         previous.is_none_or(|last| {
             last.generation != self.generation
                 || self.received.duration_since(last.received) >= Duration::from_secs(30)
@@ -498,17 +638,21 @@ pub async fn report_health(
     );
     let mut previous = None;
     while acks.changed().await.is_ok() {
-        let Some(ack) = *acks.borrow_and_update() else {
+        let Some(ack) = acks.borrow_and_update().clone() else {
             continue;
         };
-        if !ack.due(previous) {
+        if !ack.due(previous.as_ref()) {
             continue;
         }
         let path = path.clone();
         let identity = identity.clone();
+        let panel = ack.panel_origin.clone();
         let result = tokio::task::spawn_blocking(move || {
             let mut value = (*identity).clone();
             value["at"] = ack.at.into();
+            if let Some(site) = panel {
+                value["panel_origin"] = site.as_ref().into();
+            }
             atomic(
                 &path,
                 &serde_json::to_vec(&value).map_err(|_| "health encoding failed")?,
@@ -562,7 +706,7 @@ mod tests {
         let worker = tokio::spawn(async move {
             report_health(location, &cfg, rx).await;
         });
-        let start = HealthAck::new(1);
+        let start = HealthAck::new(1, Some("https://panel.test".into()));
         for (seconds, generation, expected) in [
             (0, 1, true),
             (3, 1, false),
@@ -572,26 +716,41 @@ mod tests {
         ] {
             let ack = HealthAck {
                 generation,
+                panel_origin: None,
                 received: start.received + Duration::from_secs(seconds),
                 at: start.at + seconds,
             };
             assert_eq!(
-                ack.due(if seconds == 0 { None } else { Some(start) }),
+                ack.due(if seconds == 0 { None } else { Some(&start) }),
                 expected
             );
         }
-        tx.send_replace(Some(start));
+        tx.send_replace(Some(start.clone()));
         drop(tx);
         worker.await.unwrap();
         wait_health(&path, &config, start.at - 1, Some(VERSION)).unwrap();
         let data: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("agent.health")).unwrap()).unwrap();
         assert_eq!(data["at"], start.at);
+        assert_eq!(data["panel_origin"], "https://panel.test");
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn immutable_layout() {
         assert!(layout(Path::new("/etc/passwd")).is_err());
+        let name = "vistart-probe-agent-0011223344556677";
+        let cfg = Path::new("/var/lib").join(name).join("config.json");
+        assert_eq!(
+            layout(&cfg).unwrap(),
+            (Path::new("/opt").join(name), format!("{name}.service"))
+        );
+        for name in [
+            "vistart-probe-agent-012",
+            "sshd",
+            "vistart-probe-agent-001122334455667x",
+        ] {
+            assert!(layout(&Path::new("/var/lib").join(name).join("config.json")).is_err());
+        }
         assert!(!constant(b"a", b"b"));
         assert!(key("ssh-rsa bad").is_err());
     }

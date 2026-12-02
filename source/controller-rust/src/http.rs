@@ -35,9 +35,18 @@ async fn api(
         };
         return crate::web::secure(response);
     }
-    if !app.0.php_gateway
+    let enrollment = matches!(
+        req.uri().path(),
+        "/api/enroll/script" | "/api/enroll/claim" | "/api/enroll/certificate"
+    );
+    let expected = if enrollment {
+        app.agent_origin()
+    } else {
+        app.0.origin.clone()
+    };
+    if (!app.0.php_gateway || app.0.agent_domain.is_some())
         && req.uri().path() != "/_internal/health"
-        && !crate::web::host_matches(&req, &app.0.origin)
+        && !crate::web::host_matches(&req, &expected)
     {
         return crate::web::secure(ApiError::new(421, "请使用配置的面板地址").into_response());
     }
@@ -133,6 +142,9 @@ async fn api(
             .map_err(|_| ApiError::new(408, "请求超时"))?
             .map_err(|_| ApiError::new(413, "请求内容过大"))?
             .to_vec();
+        if c.path == "/api/enroll/certificate" && c.method == "POST" {
+            return crate::domains::issue_certificate(app.clone(), bytes).await;
+        }
         if c.path == "/api/enroll/claim" {
             return crate::enrollment::claim(app.clone(), c, bytes).await;
         }
@@ -261,6 +273,7 @@ fn dispatch(app: &App, c: &Context, body: &[u8]) -> ApiResult<ApiReply> {
         }
         ("/api/admin/nodes", "POST") => nodes::save_node(app, &mut i, c, "", body),
         ("/api/admin/login-captcha", "PUT") => crate::captcha::setting(app, &mut i, c, body),
+        ("/api/admin/domains", _) => crate::domains::api(app, &mut i, c, body),
         ("/api/admin/site", "PUT") => nodes::site(app, &mut i, c, body),
         ("/api/admin/audit", "GET") => {
             app.guard(&mut i, c, true, false)?;

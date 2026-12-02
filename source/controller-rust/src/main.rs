@@ -7,6 +7,7 @@ mod captcha;
 mod core;
 mod deploy;
 mod diagnostics;
+mod domains;
 mod enrollment;
 mod file_sessions;
 mod files;
@@ -116,6 +117,14 @@ fn options() -> Result<Options, &'static str> {
     }
     if o.reset_mfa && o.origin.is_empty() {
         o.origin = "https://localhost".into();
+    }
+    if o.web
+        && let Ok(domain) = std::env::var("YJ_PANEL_DOMAIN")
+    {
+        o.origin = format!(
+            "https://{}",
+            domains::hostname(&domain).map_err(|_| "invalid panel domain")?
+        );
     }
     let url = reqwest::Url::parse(&o.origin).map_err(|_| "invalid HTTPS origin")?;
     if (url.scheme() != "https" && !(o.web && url.scheme() == "http"))

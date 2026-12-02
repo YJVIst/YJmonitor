@@ -1,5 +1,7 @@
 # 宝塔 Nginx 配置位置与完整示例
 
+主站和 Agent 使用独立域名时，请按[双域名绑定与仅 DNS 的 Agent 入口](自动HTTPS.md#站点主域名与-agent-副域名)配置两套虚拟主机。一次性接入、签发与 WSS 均通过副域名。
+
 适用于羽迹探针 Rust 独立版 0.10.1。先按 [部署教程](Nginx-Rust部署教程.md) 创建 Rust 服务、站点和 HTTPS 证书，再配置本页的反向代理。示例域名为 `probe.example.com`，内部监听为 `127.0.0.1:19282`；请替换为自己的实际值。
 
 ## 先说明此前教程与实际部署的区别
@@ -187,3 +189,14 @@ curl -i https://probe.example.com/storage/control/auth.json
 如需撤销本次配置编辑，把备份的主配置与伪静态文件**一起**恢复到原路径，执行 `nginx -t` 成功后再 reload。只恢复其中一个文件可能留下重复或缺失规则。
 
 本页与新增模板属于部署文档修正，不改变 Rust 0.10.1 主控二进制和发布包签名；下载过旧版包内教程的用户，以本仓库最新文档为准。
+
+### 自定义目录或 systemd 服务名
+
+使用原生 Rust `-web` 主控、自行维护宝塔或 Nginx 的实例，可从校验过的程序包根目录运行以下命令，将现有非 root 服务接入面板域名设置。示例服务名为 `probe-panel`，请替换成实际名称。
+
+~~~sh
+sudo python3 ops/manual_domains.py enable probe-panel
+sudo python3 ops/manual_domains.py template probe-panel monitor.example.com agent.example.com
+~~~
+
+为两个域名准备 HTTPS 证书，将输出的配置分别放进对应的 HTTPS server，通过 Nginx 配置检查后重载，再在面板设置中保存两个域名。Agent 副域名必须直接解析到源站，关闭代理和 CDN，Cloudflare 选择「仅 DNS」。后续更换域名时，在反向代理上准备新域名与证书，然后在面板重新绑定；自管代理的证书续期沿用原部署机制。

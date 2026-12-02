@@ -431,6 +431,9 @@ finally:
     except FileNotFoundError: pass
 PYINIT
 python3 -c 'import json;d=json.load(open("/etc/YJ/initial-admin.json"));d.pop("url");print(json.dumps(d))' | runuser -u YJ -- /opt/YJ/bin/probe-linux-"$yuji_arch" -web -state /var/lib/YJ/control -origin "$yuji_origin" --install
+if [ -f /opt/YJ/ops/domain_bindings.py ]; then
+  python3 -c 'import sys;sys.path.insert(0,"/opt/YJ/ops");import domain_bindings;domain_bindings.enable()'
+fi
 python3 /opt/YJ/ops/manage.py configure "$yuji_origin" "$yuji_port"
 python3 /opt/YJ/ops/install-command.py
 printf '\n  安装完成\n  ──────────────────────────────\n'
@@ -439,6 +442,11 @@ import json
 d=json.load(open('/etc/YJ/initial-admin.json'))
 print('  访问地址  '+d['url']+'\n  管理员    '+d['username']+'\n  初始密码  '+d['password'])
 print('\n  管理菜单  sudo YJ\n  反向代理  https://github.com/YJVIst/YJmonitor/blob/main/docs/反向代理.md')
-print('\n  自动 HTTPS：运行 sudo YJ，选择 13。域名需已解析到本机。')
+print('\n  自动 HTTPS：运行 sudo YJ，选择 13。准备主域名和 Agent 副域名；副域名只允许「仅 DNS」，关闭代理及 CDN。')
 print('\n  初始凭据保存在 /etc/YJ/initial-admin.json（仅 root 可读）。')
 PYSHOW
+
+if [[ -t 1 ]] && ( : < /dev/tty ) 2>/dev/null; then
+ read -r -p '  现在配置 Nginx、HTTPS、反向代理及双域名证书自动续期？[y/N] ' yuji_https </dev/tty || yuji_https=n
+ if [[ "$yuji_https" =~ ^[yY]$ ]]; then python3 /opt/YJ/ops/manage.py https </dev/tty; fi
+fi

@@ -335,8 +335,12 @@ pub fn installation(
     manifest: &[u8],
     user: &str,
 ) -> Result<Vec<u8>, &'static str> {
-    let mut script =
-        include_str!("../assets/install-agent.sh").replace("__SSH_USER__", &ssh::quote(user));
+    let mut script = include_str!("../assets/install-agent.sh")
+        .replace("__SSH_USER__", &ssh::quote(user))
+        .replace(
+            "# __DIRECT_IDENTITY__",
+            include_str!("../../agent-rust/assets/direct-identity.py"),
+        );
     if cfg!(feature = "test-deployment") {
         script = script
             .replace("vistart-probe-agent", "PROBE_AGENT_NAMESPACE")
@@ -352,6 +356,11 @@ pub fn installation(
         ("agent", binary, 0o755),
         ("config.json", config, 0o600),
         ("install.sh", script.as_bytes(), 0o600),
+        (
+            "YJnode",
+            include_bytes!("../../agent-rust/assets/YJnode").as_slice(),
+            0o755,
+        ),
         (
             "agent-platform.sh",
             include_bytes!("../assets/agent-platform.sh").as_slice(),
@@ -432,7 +441,7 @@ async fn run(
         .await
         .map_err(|_| "Agent 下载或签名校验失败，请检查发布源")?;
     let token = std::str::from_utf8(agent_token).map_err(|_| "节点凭证无效")?;
-    let config=Zeroizing::new(serde_json::to_vec(&json!({"node_id":node.public.id,"token":token,"controller_url":app.0.origin.replacen("https://","wss://",1)+"/api/agent","ssh_port":node.port})).map_err(|_|"节点配置无效")?);
+    let config=Zeroizing::new(serde_json::to_vec(&crate::domains::install_config(app, &node.public.id, json!({"node_id":node.public.id,"token":token,"controller_url":app.agent_origin().replacen("https://","wss://",1)+"/api/agent","ssh_port":node.port}))).map_err(|_|"节点配置无效")?);
     let payload = Zeroizing::new(
         installation(
             &binary,
@@ -566,7 +575,8 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().path().unwrap().into_owned())
             .collect();
-        assert_eq!(paths.len(), 7);
+        assert_eq!(paths.len(), 8);
+        assert!(paths.iter().any(|p| p == "YJnode"));
         assert!(paths.iter().any(|p| p == "agent.manifest"));
         assert!(paths.iter().any(|p| p == "recovery-public"));
         assert!(paths.iter().all(|p| p.components().count() == 1));

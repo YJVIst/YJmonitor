@@ -1,3 +1,4 @@
+import {domainBindings} from './domain-bindings.mjs';
 import {createServerManagement,currentAddress,reportedAddressRows} from './server-management.mjs';
 import {showThemes} from './themes.mjs';
 import {endAppearancePreview} from './appearance.mjs';
@@ -189,7 +190,7 @@ export function initAdmin(hooks){
   });
   box.append(label);panel.append(box);
  }
- function siteSettings(panel){const box=el('section','glass admin-box settings-box');box.append(sectionHeading('面板设置','管理公开看板与显示选项'));const form=el('form','settings-form');const [name,nameInput]=field('站点名称','text','name',site.name);nameInput.required=true;nameInput.maxLength=60;const check=el('label','check-field');const input=el('input');input.type='checkbox';input.name='public';input.checked=site.public;check.append(input,document.createTextNode('允许访客查看服务器看板'));form.append(name,check,el('p','form-footnote','IP、SSH 信息与管理操作始终仅管理员可见。'));const save=el('button','primary-button','保存设置');save.type='submit';form.append(save);form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;try{const result=await api('/api/admin/site','PUT',{name:nameInput.value.trim(),public:input.checked});siteEpoch++;site=result.site;hooks.setSite?.(site);await refresh();toast('面板设置已保存');}catch(e){toast(e.message,true);}finally{save.disabled=false;}});box.append(form);panel.append(box);loginCaptchaSettings(panel);mfaSettings(panel);}
+ function siteSettings(panel){const box=el('section','glass admin-box settings-box');box.append(sectionHeading('面板设置','管理公开看板与显示选项'));const form=el('form','settings-form');const [name,nameInput]=field('站点名称','text','name',site.name);nameInput.required=true;nameInput.maxLength=60;const check=el('label','check-field');const input=el('input');input.type='checkbox';input.name='public';input.checked=site.public;check.append(input,document.createTextNode('允许访客查看服务器看板'));form.append(name,check,el('p','form-footnote','IP、SSH 信息与管理操作始终仅管理员可见。'));const save=el('button','primary-button','保存设置');save.type='submit';form.append(save);form.addEventListener('submit',async e=>{e.preventDefault();save.disabled=true;try{const result=await api('/api/admin/site','PUT',{name:nameInput.value.trim(),public:input.checked});siteEpoch++;site=result.site;hooks.setSite?.(site);await refresh();toast('面板设置已保存');}catch(e){toast(e.message,true);}finally{save.disabled=false;}});box.append(form);panel.append(box);domainBindings(panel,{el,field,api,reauth:operations.reauth,toast});loginCaptchaSettings(panel);mfaSettings(panel);}
  async function notificationSettings(panel){
   const box=el('section','glass admin-box settings-box telegram-settings');
   box.append(sectionHeading('Telegram 通知','选择提醒事件，及时了解服务器状态'));

@@ -16,6 +16,7 @@ pub struct BackupSchedule {
 pub struct State {
     pub schedule: BackupSchedule,
     pub offsite: crate::offsite::State,
+    pub bound_agent_domain: String,
     pub transfers: HashMap<String, crate::migration::Transfer>,
     pub retired: HashMap<String, NodeSecret>,
     pub removal_names: HashMap<String, String>,

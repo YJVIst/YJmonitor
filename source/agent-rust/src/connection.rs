@@ -208,6 +208,12 @@ pub async fn connect(
     {
         return Err("controller did not confirm the bound client certificate");
     }
+    let panel_origin = response
+        .headers()
+        .get("x-yj-panel-origin")
+        .and_then(|v| v.to_str().ok())
+        .filter(|s| s.len() <= 512)
+        .map(std::sync::Arc::<str>::from);
     let (mut writer, mut reader) = ws.split();
     let (out, mut outgoing) =
         crate::transport_queue::channel::<WsMessage>(crate::wire::MAX_TUNNELS * WINDOW + 16, 32);
@@ -262,7 +268,7 @@ pub async fn connect(
                 if frames>2000||traffic>12*1024*1024{return Err("control traffic limit reached");}
                 match msg.kind.as_str(){
                     "ping"=>{if msg.session.len()!=32{return Err("invalid latency probe");}send(&out,Message::new("pong",&msg.session)).await?;},
-                    "ack"=>{health.send_replace(Some(crate::management::HealthAck::new(generation_id)));},
+                    "ack"=>{health.send_replace(Some(crate::management::HealthAck::new(generation_id,panel_origin.clone())));},
                     "ssh_open"=>{
                         if msg.session.len()!=32{return Err("invalid terminal session");}
                         if tunnels.contains_key(&msg.session)||tunnels.len()>=crate::wire::MAX_TUNNELS{

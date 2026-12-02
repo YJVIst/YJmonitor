@@ -59,7 +59,7 @@ pub fn issue(app: &App, i: &mut Inner, c: &Context, body: &[u8]) -> ApiResult<Ap
     app.record(i, "enrollment_issued", &name);
     let command = format!(
         r#"curl -fsS --proto '=https' --tlsv1.2 {} | (if [ "$(id -u)" = 0 ]; then sh -s -- {}; else sudo sh -s -- {}; fi)"#,
-        ssh::quote(&format!("{}/api/enroll/script", app.0.origin)),
+        ssh::quote(&format!("{}/api/enroll/script", app.agent_origin())),
         ssh::quote(&code),
         ssh::quote(&code)
     );
@@ -67,7 +67,7 @@ pub fn issue(app: &App, i: &mut Inner, c: &Context, body: &[u8]) -> ApiResult<Ap
 }
 pub fn script(app: &App) -> ApiReply {
     let body = include_str!("../assets/enroll-agent.sh")
-        .replace("__ORIGIN_JSON__", &json!(app.0.origin).to_string());
+        .replace("__ORIGIN_JSON__", &json!(app.agent_origin()).to_string());
     let mut reply = ApiReply::ok(json!({"script":body}));
     reply.raw = Some(std::sync::Arc::from(body.into_bytes()));
     reply
@@ -151,7 +151,7 @@ pub async fn claim(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
         .map_err(|_| ApiError::internal())?;
     ssh::bind_recovery(&app, &node.public.id, &mut secret, &raw)
         .map_err(|_| ApiError::internal())?;
-    let config=Zeroizing::new(serde_json::to_vec(&json!({"node_id":node.public.id,"token":plain.as_str(),"controller_url":app.0.origin.replacen("https://","wss://",1)+"/api/agent","ssh_port":node.port})).map_err(|_|ApiError::internal())?);
+    let config=Zeroizing::new(serde_json::to_vec(&crate::domains::install_config(&app, &node.public.id, json!({"node_id":node.public.id,"token":plain.as_str(),"controller_url":app.agent_origin().replacen("https://","wss://",1)+"/api/agent","ssh_port":node.port}))).map_err(|_|ApiError::internal())?);
     let archive = Zeroizing::new(
         deploy::installation(
             &binary,

@@ -437,6 +437,11 @@ pub(crate) fn authorize_agent(app: &App, c: &Context) -> ApiResult<(String, Stri
     if c.method != "GET" || !c.header("Origin").is_empty() {
         return denied(i, 403, "agent origin rejected");
     }
+    if let Some(host) = &app.0.agent_domain
+        && !c.header("Host").eq_ignore_ascii_case(host)
+    {
+        return denied(i, 421, "请使用绑定的 Agent 副域名");
+    }
     let id = c.header("X-Probe-Node");
     let value = c
         .header("Authorization")
@@ -454,9 +459,17 @@ pub(crate) fn authorize_agent(app: &App, c: &Context) -> ApiResult<(String, Stri
     {
         return denied(i, 401, "agent authentication failed");
     }
-    let Some(certificate_verified) =
-        crate::agent_mtls::authorize(app.0.agent_mtls.as_ref(), id, &c.headers)
-    else {
+    let Some(certificate_verified) = crate::agent_mtls::authorize_issued(
+        app.0.agent_mtls.as_ref(),
+        id,
+        &c.headers,
+        i.data
+            .secrets
+            .get(id)
+            .map(|s| s.client_pins.as_slice())
+            .unwrap_or_default(),
+        app.0.agent_domain.is_some(),
+    ) else {
         return denied(i, 403, "node client certificate required or invalid");
     };
     // Valid nodes behind the same NAT do not consume each other's failure budget.
@@ -497,6 +510,7 @@ pub async fn agent_handler(
             return ApiError::new(409, "agent already connected").into_response();
         }
     }
+    let panel_origin = axum::http::HeaderValue::from_str(&app.0.origin).ok();
     let failed_app = app.clone();
     let failed_id = id.clone();
     let mut response = ws
@@ -509,6 +523,9 @@ pub async fn agent_handler(
             failed_app.lock().agent_reserved.remove(&failed_id);
         })
         .on_upgrade(move |socket| agent_loop(app, id, digest, c.ip, socket, certificate_verified));
+    if let Some(origin) = panel_origin {
+        response.headers_mut().insert("x-yj-panel-origin", origin);
+    }
     if certificate_verified {
         response.headers_mut().insert(
             "x-yj-mtls",

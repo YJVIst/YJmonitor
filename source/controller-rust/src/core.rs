@@ -362,6 +362,7 @@ pub struct Ticket {
 #[derive(Clone)]
 pub struct App(pub Arc<Shared>);
 pub struct Shared {
+    pub agent_domain: Option<String>,
     pub agent_mtls: Option<crate::agent_mtls::Policy>,
     pub dir: PathBuf,
     pub origin: String,
@@ -393,6 +394,7 @@ pub struct Inner {
     pub agent_reserved: HashSet<String>,
     pub tickets: HashMap<String, Ticket>,
     pub jobs: HashMap<String, DeployJob>,
+    pub certificate_tickets: HashMap<String, (String, i64)>,
     pub enrollments: HashMap<String, crate::enrollment::Enrollment>,
     pub retained: HashMap<String, crate::retained::Retained>,
     pub file_sessions: HashMap<String, crate::file_sessions::TransferSession>,
@@ -511,6 +513,7 @@ impl App {
             agent_reserved: HashSet::new(),
             tickets: HashMap::new(),
             jobs: HashMap::new(),
+            certificate_tickets: HashMap::new(),
             enrollments: HashMap::new(),
             retained: crate::retained::load(&dir)?,
             file_sessions: crate::file_sessions::load(&dir)?,
@@ -527,6 +530,7 @@ impl App {
             delivery: None,
         };
         let app = Self(Arc::new(Shared {
+            agent_domain: crate::domains::configured(&origin)?,
             agent_mtls: crate::agent_mtls::Policy::configured()?,
             dir,
             origin,

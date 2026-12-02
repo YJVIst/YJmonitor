@@ -172,7 +172,7 @@ pub fn batch_update(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> 
             id.clone(),
             migration::Transfer {
                 action: "upgrade".into(),
-                target: app.0.origin.clone(),
+                target: app.agent_origin(),
                 state: "pending".into(),
                 message: "等待升级".into(),
                 task_id: token(),

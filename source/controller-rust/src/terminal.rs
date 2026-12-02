@@ -153,7 +153,13 @@ pub async fn handler(
     let validation = (|| -> ApiResult<_> {
         let mut i = app.lock();
         i.request(&format!("terminal:{}", c.ip), 30)?;
-        if c.method != "GET" || c.header("Origin") != app.0.origin {
+        if c.method != "GET"
+            || c.header("Origin") != app.0.origin
+            || (app.0.agent_domain.is_some()
+                && !c
+                    .header("Host")
+                    .eq_ignore_ascii_case(app.0.origin.trim_start_matches("https://")))
+        {
             return Err(ApiError::new(403, "terminal origin rejected"));
         }
         let session = app.guard(&mut i, &c, true, false)?;

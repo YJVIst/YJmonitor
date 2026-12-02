@@ -6,9 +6,9 @@ Agent 的逐节点 mTLS 设置见[客户端证书配置](Agent客户端证书.md
 
 ## 使用
 
-1. 将域名的 A 记录解析到主控服务器；有 AAAA 记录时也必须正确。Cloudflare 可以保持橙云代理。
+1. 准备两个不同的域名。主域名用于看板，可开启 CDN。Agent 副域名的 A 和 AAAA 记录必须直接解析到源站，关闭代理和 CDN，Cloudflare 选择「仅 DNS」（灰云）。
 2. 云安全组和本机防火墙允许访问 80、443。Cloudflare 的 SSL/TLS 回源模式应设为 **Full (strict)**。Flexible 会造成 HTTPS 跳转循环，脚本不会代改账户设置。
-3. 运行 sudo YJ，选择 **13 配置 Nginx + HTTPS**，填写域名，例如 probe.example.com。不要填写协议、端口或路径。
+3. 运行 sudo YJ，选择 **13 配置 Nginx + HTTPS**，分别填写主域名（如 probe.example.com）和 Agent 副域名（如 agent.example.com）。不要填写协议、端口或路径。
 4. 通常无需其他输入。脚本申请 Let’s Encrypt 证书、生成站点、启用自动续期，并将主控改为回环监听。完成后显示 https://probe.example.com。
 
 也可以直接运行：
@@ -36,7 +36,7 @@ sudo YJ https
 
 Token 只用于临时创建、删除 _acme-challenge 的 TXT 记录。凭据按域名存放于 /etc/YJ/https/yuji-*-cloudflare.ini，权限 0600，仅 root 可读；不会进入命令行参数、源码包或面板数据库。续期仍需要这个 Token，撤销或限制失效后需及时更换。
 
-**只填写域名无法绕过任意 Cloudflare 安全规则。** HTTP 验证受阻时需要上述受限 Token，或自行放行 /.well-known/acme-challenge/。没有 Token、也无法开放验证路径时会退出并恢复站点配置。证书签发成功也不代表 WAF 会允许 Agent WSS；正常业务仍需允许节点访问 /api/agent、浏览器访问 /api/terminal，以及面板 API。
+**只填写域名无法绕过任意 Cloudflare 安全规则。** HTTP 验证受阻时需要上述受限 Token，或自行放行 /.well-known/acme-challenge/。没有 Token、也无法开放验证路径时会退出并恢复站点配置。证书签发成功也不代表 WAF 会允许 Agent WSS；正常业务浏览器需能通过主域名访问 /api/terminal 和面板 API，节点需能通过副域名直连 /api/agent。
 
 非 Cloudflare DNS 且 HTTP 验证不可用时，请按手动文档使用对应 DNS 服务商的证书工具。
 
@@ -93,3 +93,22 @@ journalctl -u YJ-https-renew.service -n 60 --no-pager
 - [Nginx 官方 Linux 软件包](https://nginx.org/en/linux_packages.html)
 - [Certbot Cloudflare 插件与 Token 权限](https://certbot-dns-cloudflare.readthedocs.io/en/stable/)
 - [Cloudflare Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
+
+### 站点主域名与 Agent 副域名
+
+运行 `sudo YJ https`（菜单 13）。安装结束时也可直接进入此步骤。
+
+| 输入 | 用途 | 解析方式 |
+| --- | --- | --- |
+| 站点主域名，例如 monitor.example.com | 管理后台、公开看板、浏览器 SSH | 可直连，也可使用支持 HTTPS 和 WebSocket 的 CDN |
+| Agent 副域名，例如 agent.example.com | 一次性安装脚本、领取配置、证书签发和 Agent WSS | **仅 DNS**。A/AAAA 指向主控源站，关闭反向代理型 CDN。Cloudflare 请选择灰云「仅 DNS」 |
+
+向公网开放 80/443。配置器分别为两个域名申请和续期 HTTPS 证书，使用独立的客户端 CA。副域名必须把 TLS 交给源站 Nginx。验证成功后，脚本自动填好「面板设置 → 域名绑定」。
+
+**添加服务器。** 在主域名后台添加节点。一次性命令从副域名下载脚本，使用短时单次授权从同一副域名领取安装包。一次性接入和 SSH 部署都在节点上生成私钥，以短时签发授权提交 CSR。主控绑定叶证书指纹。随后 Agent 连接 `wss://副域名/api/agent`，必须同时通过客户端证书、节点身份及令牌验证。浏览器仍从主域名打开 SSH 终端。
+
+**更换域名。** 先准备好新 DNS，再在面板设置提交新的主、副域名组合，重新验证管理员身份。自动托管模式会申请缺少的证书、检查两个公网入口、应用新绑定并调度既有节点迁移。主域名变化时从新地址重新登录。迁移期间保留旧副域名的 DNS，待已有节点在新地址上报后移除。无需重新登记节点或更换同一客户端 CA。节点管理状态可查看迁移结果，离线节点会重试。首次将旧的纯令牌节点迁入证书模式时，使用支持证书签发的恢复组件，或在节点上重新执行一次性接入命令。
+
+**宝塔或手动反向代理。** 在主控机运行 `sudo YJ domains-template monitor.example.com agent.example.com`。它准备本实例专属 CA，打印主域名附加配置和副域名 HTTPS server 的配置内容。用两个独立 HTTPS 站点分别保存；手动站点沿用自己的服务器证书续期。主站保留原面板反代，将 Host 传为实际主域名。副站删除与模板重复的默认 location；保留证书与 ACME 验证配置。Nginx 测试并重载后，在面板填写两域名。以后修改绑定前，先在自行维护的代理上准备新域名、服务器证书和同样的验证片段。主控仅管理自身绑定，不写宝塔站点文件。
+
+从旧版本升级的原生安装，如果后台提示绑定服务尚未启用，在主控机运行一次 `sudo YJ domains-enable`。维护客户端 CA、节点证书和网关凭据时一并备份主控配置与控制数据。通过短时接入重新签发可更新节点叶证书，自动 HTTPS 定时器负责域名的服务器证书。

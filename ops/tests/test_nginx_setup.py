@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import nginx_setup as n
+import domain_bindings as bindings
 
 class SafetyTests(unittest.TestCase):
     def setUp(self):
@@ -108,14 +109,15 @@ class SafetyTests(unittest.TestCase):
     def test_existing_dns_method_not_downgraded(self):
         with patch.object(n,'http_preflight') as preflight,patch.object(n,'certbot_run'),patch.object(n,'cloudflare_credentials',return_value=n.CONF/'test.ini'):
             self.assertEqual(n.issue('probe.example.com',Path('/usr/bin/certbot'),'cloudflare'),'cloudflare');preflight.assert_not_called()
-    def test_nodes_block_origin_change_before_mutation(self):
+    def test_same_host_rejected_before_mutation(self):
         (self.state/'nodes.json').write_text('{"nodes":[{"id":"test"}]}')
         with patch('builtins.input',return_value='probe.example.com'),patch.object(n,'prepare') as prepare,self.assertRaises(ValueError):n.setup(self.settings,lambda *_:None,self.state)
         prepare.assert_not_called()
     def setup_context(self):
         stack=contextlib.ExitStack()
         for name,value in [('resolved',{'1.1.1.1'}),('discover_nginx',self.nginx),('busy_ports',None),('choose_site',self.site_dir/n.SITE_NAME),('ensure_certbot',Path('/usr/bin/certbot')),('selinux_prepare',None),('nginx_reload',None),('ipv6',False),('public_get',(200,b'OK'))]:stack.enter_context(patch.object(n,name,return_value=value))
-        stack.enter_context(patch('builtins.input',return_value='probe.example.com'))
+        stack.enter_context(patch('builtins.input',side_effect=['probe.example.com','agent.example.com']))
+        stack.enter_context(patch.object(bindings,'prepare_ca'));stack.enter_context(patch.object(n,'verify_pair'))
         stack.enter_context(patch.object(n.subprocess,'run',return_value=subprocess.CompletedProcess([],1)))
         stack.enter_context(patch.object(n,'run'));return stack
     def test_acme_failure_restores_site_leaves_origin(self):
@@ -136,7 +138,7 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(calls,[('https://probe.example.com',19281)])
         config=json.loads((n.CONF/'site.json').read_text());self.assertEqual(config['site_sha256'],hashlib.sha256((self.site_dir/n.SITE_NAME).read_bytes()).hexdigest());self.assertEqual(config['method'],'http')
     def test_rerun_is_idempotent(self):
-        (self.site_dir/n.SITE_NAME).write_text('old');n.write(n.CONF/'site.json',json.dumps({'domain':'probe.example.com','method':'cloudflare'}))
+        (self.site_dir/n.SITE_NAME).write_text('old');n.write(n.CONF/'site.json',json.dumps({'domain':'probe.example.com','method':'cloudflare','agent_domain':'agent.example.com','agent_method':'http'}))
         settings={'origin':'https://probe.example.com','port':19281,'listen':'127.0.0.1:19281'};calls=[]
         with self.setup_context(),patch.object(n,'issue') as issue,patch.object(n,'certificate_valid',return_value=True),patch.object(n,'local_https'),patch.object(n,'install_renewal'):n.setup(settings,lambda *x:calls.append(x),self.state)
         issue.assert_not_called();self.assertEqual(calls,[])

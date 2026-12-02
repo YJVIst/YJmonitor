@@ -4,18 +4,70 @@ umask 077
 [ "$(id -u)" = 0 ]
 sh ./agent-platform.sh prepare >/dev/null
 probe_ssh_user=__SSH_USER__
-getent passwd vistart-probe >/dev/null || useradd --system --user-group --home-dir /var/lib/vistart-probe-agent --shell /usr/sbin/nologin vistart-probe
+# The global lock also serializes edits to shared SSH authorized_keys and YJnode.
+exec 9>/run/YJnode.lock
+flock -x 9
 python3 - "$probe_ssh_user" <<'PY'
-import os,sys,json,pwd,pathlib,tempfile,stat,subprocess,time,hashlib,shutil
-user=pwd.getpwnam(sys.argv[1]);agent=pwd.getpwnam('vistart-probe')
-install=pathlib.Path('/opt/vistart-probe-agent');state=pathlib.Path('/var/lib/vistart-probe-agent')
-unit=pathlib.Path('/etc/systemd/system/vistart-probe-agent.service');sudo=pathlib.Path('/etc/sudoers.d/vistart-probe-recovery')
+import os,sys,json,pwd,pathlib,tempfile,stat,subprocess,time,hashlib,shutil,re,fcntl
+# __DIRECT_IDENTITY__
+user=pwd.getpwnam(sys.argv[1])
+base='vistart-probe-agent'
+config=json.loads(pathlib.Path('config.json').read_text())
+recovery=' '.join(pathlib.Path('recovery-public').read_text().split()[:2])
+suffix=hashlib.sha256((config['node_id']+' '+recovery).encode()).hexdigest()[:16]
+def matches(folder):
+    meta=folder/'management.json'
+    if not meta.exists():return False
+    st=meta.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid or st.st_mode&0o022 or st.st_size>16384:
+        raise ValueError('unsafe instance metadata')
+    m=json.loads(meta.read_bytes())
+    return m.get('node_id')==config['node_id'] and m.get('recovery_public')==recovery
+def occupied(name):
+    return any(path.exists() or path.is_symlink() for path in
+               (pathlib.Path('/opt')/name,pathlib.Path('/var/lib')/name,pathlib.Path('/etc/systemd/system')/(name+'.service')))
+name=base
+candidates=[pathlib.Path('/opt')/base,*sorted(pathlib.Path('/opt').glob(base+'-*'))]
+for candidate in candidates:
+    if candidate.name!=base and not re.fullmatch(re.escape(base)+r'-[a-f0-9]{16}',candidate.name):continue
+    if candidate.is_symlink():raise RuntimeError('symlinked installation directory')
+    if matches(candidate):
+        name=candidate.name
+        break
+else:
+    if occupied(base):
+        # Pre-management installations can be upgraded in place only by their own node.
+        legacy=pathlib.Path('/var/lib')/base/'config.json'
+        same=False
+        if legacy.is_file() and not (pathlib.Path('/opt')/base/'management.json').exists():
+            old=json.loads(legacy.read_bytes())
+            same=(old.get('node_id'),old.get('controller_url'))==(config['node_id'],config['controller_url'])
+        if not same:
+            name=base+'-'+suffix
+            if occupied(name):raise RuntimeError('instance path is already in use')
+install=pathlib.Path('/opt')/name
+state=pathlib.Path('/var/lib')/name
+unit=pathlib.Path('/etc/systemd/system')/(name+'.service')
+sudo=pathlib.Path('/etc/sudoers.d')/('vistart-probe-recovery' if name==base else name+'-recovery')
+account='vistart-probe' if name==base else 'yjagent-'+name[-16:]
+created_account=False
+try:agent=pwd.getpwnam(account)
+except KeyError:
+    subprocess.run(['useradd','--system','--user-group','--no-create-home','--home-dir',str(state),'--shell','/usr/sbin/nologin',account],check=True)
+    agent=pwd.getpwnam(account)
+    created_account=True
+if name!=base and (agent.pw_dir!=str(state) or agent.pw_shell!='/usr/sbin/nologin' or agent.pw_uid==0):
+    raise RuntimeError('service user already exists with another owner')
 def checkdir(path):
     if path.exists() and (path.is_symlink() or not path.is_dir()):raise RuntimeError('unsafe installation directory')
     if path.resolve()!=path:raise RuntimeError('symlinked installation directory')
 checkdir(install);checkdir(state)
+created_install,created_state=not install.exists(),not state.exists()
 install.mkdir(mode=0o755,exist_ok=True);os.chown(install,0,0);install.chmod(0o755)
 state.mkdir(mode=0o700,exist_ok=True)
+lock=open(install/'manage.lock','a')
+fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+identity=None
 old_dir=(state.stat().st_uid,state.stat().st_gid,stat.S_IMODE(state.stat().st_mode))
 files={}
 def capture(path):
@@ -69,7 +121,13 @@ def putkeys(entry,raw):
         try:os.unlink(name,dir_fd=entry['fd'])
         except FileNotFoundError:pass
 managed=[install/'agent',install/'agent.manifest',install/'management.json',state/'config.json',unit,sudo]
-for path in managed:capture(path)
+identity_unit=unit.parent/(unit.name+'.d')/'95-direct-identity.conf'
+menu=pathlib.Path('/usr/local/bin/YJnode')
+checkdir(menu.parent)
+menu.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
+for path in [*managed,identity_unit,menu]:capture(path)
+if files[menu] and b'# YJmonitor managed node menu' not in files[menu][0].splitlines()[:3]:
+    raise RuntimeError('YJnode command already exists and is not managed by YJmonitor')
 oldmeta=json.loads(files[install/'management.json'][0]) if files[install/'management.json'] else None
 keys={}
 keys[user.pw_dir]=keyfile(user.pw_dir,user.pw_uid,user.pw_gid)
@@ -79,13 +137,14 @@ was_active=service('is-active',False).returncode==0;was_enabled=service('is-enab
 try:
     os.chown(state,agent.pw_uid,agent.pw_gid);state.chmod(0o700)
     oldkeys=[oldmeta[k] for k in ('public_key','recovery_public')] if oldmeta else []
+    incoming=pathlib.Path('authorized-key').read_text().strip()
     for home,entry in keys.items():
         lines=entry['raw'].decode().splitlines()
-        lines=[line for line in lines if not any(k in line for k in oldkeys) and (oldmeta or not line.endswith(' vistart-probe-managed'))]
+        lines=[line for line in lines if line!=incoming and not any(k in line for k in oldkeys)]
         if home==user.pw_dir:
-            normal=pathlib.Path('authorized-key').read_text().strip()
+            normal=incoming
             recovery=' '.join(pathlib.Path('recovery-public').read_text().split()[:2])
-            command='/opt/vistart-probe-agent/agent --manage -config /var/lib/vistart-probe-agent/config.json'
+            command=f'{install}/agent --manage -config {state}/config.json'
             if user.pw_uid:
                 subprocess.run(['sudo','-V'],check=True,stdout=subprocess.DEVNULL)
                 atomic(sudo,(user.pw_name+' ALL=(root) NOPASSWD: '+command+'\n').encode(),mode=0o440)
@@ -94,29 +153,35 @@ try:
             elif sudo.exists():sudo.unlink()
             lines += [normal,'restrict,command="'+command+'" '+recovery+' vistart-probe-recovery']
         putkeys(entry,('\n'.join(lines)+'\n').encode())
-    config=json.loads(pathlib.Path('config.json').read_text())
+    enrollment=config.pop('certificateEnrollment',None)
+    if enrollment:
+        identity=issue_identity(enrollment,config['node_id'],agent.pw_gid)
+        checkdir(identity_unit.parent)
+        identity_unit.parent.mkdir(mode=0o755,exist_ok=True)
+        atomic(identity_unit,('[Service]\nEnvironment=YJ_AGENT_MTLS_IDENTITY='+str(identity)+'\n').encode(),mode=0o644)
     normal='ssh-ed25519 '+pathlib.Path('authorized-key').read_text().split('ssh-ed25519 ',1)[1].split()[0]
     recovery=' '.join(pathlib.Path('recovery-public').read_text().split()[:2])
     meta={'node_id':config['node_id'],'ssh_home':user.pw_dir,'ssh_uid':user.pw_uid,'ssh_gid':user.pw_gid,'public_key':normal,'recovery_public':recovery}
     atomic(install/'agent',pathlib.Path('agent').read_bytes(),mode=0o755)
     atomic(install/'agent.manifest',pathlib.Path('agent.manifest').read_bytes())
     atomic(install/'management.json',json.dumps(meta).encode())
-    atomic(state/'config.json',pathlib.Path('config.json').read_bytes(),agent.pw_uid,agent.pw_gid)
-    atomic(unit,b"""[Unit]
+    atomic(state/'config.json',json.dumps(config).encode(),agent.pw_uid,agent.pw_gid)
+    atomic(menu,pathlib.Path('YJnode').read_bytes(),mode=0o755)
+    atomic(unit,f"""[Unit]
 Description=Yuji Probe monitoring agent
 After=network-online.target
 Wants=network-online.target
 [Service]
 Type=simple
-User=vistart-probe
-Group=vistart-probe
-ExecStart=/opt/vistart-probe-agent/agent -config /var/lib/vistart-probe-agent/config.json
+User={account}
+Group={account}
+ExecStart={install}/agent -config {state}/config.json
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/vistart-probe-agent
+ReadWritePaths={state}
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true
@@ -133,7 +198,7 @@ TasksMax=32
 LimitNOFILE=128
 [Install]
 WantedBy=multi-user.target
-""",mode=0o644)
+""".encode(),mode=0o644)
     subprocess.run(['systemctl','daemon-reload'],check=True)
     before=time.time();service('enable');service('restart')
     expected=hashlib.sha256(config['token'].encode()).hexdigest()
@@ -159,8 +224,17 @@ except BaseException:
     subprocess.run(['systemctl','daemon-reload'],check=False)
     service('enable' if was_enabled else 'disable',False)
     if was_active:service('start',False)
+    if identity:
+        for leaf in ('client.key','client.pem'):(identity/leaf).unlink(missing_ok=True)
+        identity.rmdir()
+    if created_install:
+        (install/'manage.lock').unlink(missing_ok=True)
+        if not any(install.iterdir()):install.rmdir()
+    if created_state and not any(state.iterdir()):state.rmdir()
+    if created_account:subprocess.run(['userdel',account],check=False)
     raise
 finally:
     for entry in keys.values():os.close(entry['fd'])
+print('被控管理菜单：sudo YJnode')
 print('probe_install_ok')
 PY

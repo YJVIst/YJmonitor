@@ -33,6 +33,9 @@ fn main() {
 }
 fn run_main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.len() == 2 && args[1] == "--install-node-menu" {
+        return vistart_probe_agent::management::install_node_menu();
+    }
     if args.get(1).is_some_and(|s| s == "--manage") {
         if args.len() != 4 || args[2] != "-config" {
             return Err("usage: --manage -config PATH");

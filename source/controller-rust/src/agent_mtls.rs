@@ -116,7 +116,23 @@ impl Policy {
 
 // Some(true) means both the verified leaf and its node binding matched.
 // A revoked node remains present with an empty list, including during migration.
+#[cfg(test)]
 pub fn authorize(policy: Option<&Policy>, node: &str, headers: &HeaderMap) -> Option<bool> {
+    authorize_issued(policy, node, headers, &[], false)
+}
+pub fn authorize_issued(
+    policy: Option<&Policy>,
+    node: &str,
+    headers: &HeaderMap,
+    issued: &[String],
+    strict: bool,
+) -> Option<bool> {
+    if strict {
+        let policy = policy?;
+        let digest = policy.fingerprint(headers)?;
+        let pins = policy.nodes.get(node).map(Vec::as_slice).unwrap_or(issued);
+        return pins.contains(&digest).then_some(true);
+    }
     let required = headers.contains_key("x-yj-require-mtls");
     let Some(policy) = policy else {
         return (!required).then_some(false);
@@ -163,6 +179,34 @@ mod tests {
         assert_eq!(authorize(Some(&p), "test-node", &h), None);
         p.require_all = true;
         assert_eq!(authorize(Some(&p), "old-node", &HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn enrolled_leaf_needs_verified_ingress_and_revocation_wins() {
+        let mut p = policy();
+        let leaf = "c".repeat(64);
+        let pins = vec![leaf.clone()];
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            authorize_issued(Some(&p), "new-node", &headers, &pins, true),
+            None
+        );
+        headers.insert("x-yj-cert-proxy", "a".repeat(64).parse().unwrap());
+        headers.insert("x-yj-cert-verified", "SUCCESS".parse().unwrap());
+        headers.insert("x-yj-cert-identity", leaf.parse().unwrap());
+        assert_eq!(
+            authorize_issued(Some(&p), "new-node", &headers, &pins, true),
+            Some(true)
+        );
+        assert_eq!(
+            authorize_issued(Some(&p), "other-node", &headers, &[], true),
+            None
+        );
+        p.nodes.insert("new-node".into(), vec![]);
+        assert_eq!(
+            authorize_issued(Some(&p), "new-node", &headers, &pins, true),
+            None
+        );
     }
 
     #[test]
