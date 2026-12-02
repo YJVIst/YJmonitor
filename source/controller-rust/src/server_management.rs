@@ -652,13 +652,11 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(
-                crate::realtime::authorize_agent(&mut f.app.lock(), &context(&id, &token)).is_ok()
-            );
+            assert!(crate::realtime::authorize_agent(&f.app, &context(&id, &token)).is_ok());
         }
         for _ in 0..120 {
             assert_eq!(
-                crate::realtime::authorize_agent(&mut f.app.lock(), &context("missing", &token))
+                crate::realtime::authorize_agent(&f.app, &context("missing", &token))
                     .err()
                     .unwrap()
                     .status,
@@ -666,23 +664,18 @@ mod tests {
             );
         }
         assert_eq!(
-            crate::realtime::authorize_agent(&mut f.app.lock(), &context("missing", &token))
+            crate::realtime::authorize_agent(&f.app, &context("missing", &token))
                 .err()
                 .unwrap()
                 .status,
             429
         );
-        assert!(
-            crate::realtime::authorize_agent(&mut f.app.lock(), &context("nat-0", &token)).is_ok()
-        );
+        assert!(crate::realtime::authorize_agent(&f.app, &context("nat-0", &token)).is_ok());
         for _ in 0..28 {
-            assert!(
-                crate::realtime::authorize_agent(&mut f.app.lock(), &context("nat-0", &token))
-                    .is_ok()
-            );
+            assert!(crate::realtime::authorize_agent(&f.app, &context("nat-0", &token)).is_ok());
         }
         assert_eq!(
-            crate::realtime::authorize_agent(&mut f.app.lock(), &context("nat-0", &token))
+            crate::realtime::authorize_agent(&f.app, &context("nat-0", &token))
                 .err()
                 .unwrap()
                 .status,

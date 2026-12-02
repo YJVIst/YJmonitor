@@ -427,8 +427,10 @@ fn apply(i: &mut Inner, id: &str, m: Metrics) -> bool {
     true
 }
 
-pub(crate) fn authorize_agent(i: &mut Inner, c: &Context) -> ApiResult<(String, String)> {
-    let denied = |i: &mut Inner, status, message| -> ApiResult<(String, String)> {
+pub(crate) fn authorize_agent(app: &App, c: &Context) -> ApiResult<(String, String, bool)> {
+    let mut locked = app.lock();
+    let i = &mut *locked;
+    let denied = |i: &mut Inner, status, message| -> ApiResult<(String, String, bool)> {
         i.request(&format!("agent:{}", c.ip), 120)?;
         Err(ApiError::new(status, message))
     };
@@ -452,12 +454,17 @@ pub(crate) fn authorize_agent(i: &mut Inner, c: &Context) -> ApiResult<(String, 
     {
         return denied(i, 401, "agent authentication failed");
     }
+    let Some(certificate_verified) =
+        crate::agent_mtls::authorize(app.0.agent_mtls.as_ref(), id, &c.headers)
+    else {
+        return denied(i, 403, "node client certificate required or invalid");
+    };
     // Valid nodes behind the same NAT do not consume each other's failure budget.
     i.request(&format!("agent-node:{id}"), 30)?;
     if i.agents.contains_key(id) || i.agent_reserved.contains(id) {
         return Err(ApiError::new(409, "agent already connected"));
     }
-    Ok((id.to_string(), digest))
+    Ok((id.to_string(), digest, certificate_verified))
 }
 pub async fn agent_handler(
     State(app): State<App>,
@@ -476,15 +483,9 @@ pub async fn agent_handler(
         remote,
         &app.0.origin,
     );
-    let validation = authorize_agent(&mut app.lock(), &c);
-    let (id, digest) = match validation {
+    let (id, digest, certificate_verified) = match authorize_agent(&app, &c) {
         Ok(v) => v,
         Err(e) => return e.into_response(),
-    };
-    let Some(certificate_verified) =
-        crate::agent_mtls::authorize(app.0.agent_mtls.as_ref(), &id, &c.headers)
-    else {
-        return ApiError::new(403, "node client certificate required or invalid").into_response();
     };
     let ws = match upgrade {
         Ok(v) => v,
