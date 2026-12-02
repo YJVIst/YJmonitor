@@ -40,6 +40,12 @@ def serve(stack, command, port, env=None):
 @unittest.skipUnless(os.getenv("YJ_TEST_CONTROLLER_BINARY") and shutil.which("nginx"), "requires controller and Nginx")
 class AgentMtlsProxy(unittest.TestCase):
     def test_bound_node_upgrade(self):
+        self.check_ingress(False)
+
+    def test_worker_cutover_keeps_node_identities_separate(self):
+        self.check_ingress(True)
+
+    def check_ingress(self, cutover):
         with tempfile.TemporaryDirectory() as td, ExitStack() as stack:
             root = Path(td)
             def openssl(*args):
@@ -65,7 +71,7 @@ class AgentMtlsProxy(unittest.TestCase):
             port = unused_port()
             address = f"127.0.0.1:{port}"
             cmd = [os.environ["YJ_TEST_CONTROLLER_BINARY"], "-web", "-state", str(state),
-                   "-listen", address, "-origin", "https://localhost"]
+                   "-listen", address, "-origin", "https://panel.example.test"]
             subprocess.run(cmd + ["-init"], check=True, capture_output=True)
             token = os.urandom(32).hex()
             (state / "app.key").write_bytes(os.urandom(32))
@@ -74,9 +80,26 @@ class AgentMtlsProxy(unittest.TestCase):
             data["nodes"] = [{"visible": True, "public": {"id": "fixture-node"}}]
             data["secrets"] = {"fixture-node": {"token_hash": hashlib.sha256(token.encode()).hexdigest()}}
             nodes.write_text(json.dumps(data))
-            serve(stack, cmd, port, {**os.environ, "YJ_AGENT_MTLS_POLICY": str(policy)})
+            env = {**os.environ, "YJ_AGENT_MTLS_POLICY": str(policy)}
+            if cutover:
+                previous = root / "previous-policy.json"
+                for args in [("init", "nginx"), ("bind", "fixture-node", root / "other-client.pem"),
+                             ("nginx-headers", root / "previous.conf"), ("require-all",)]:
+                    subprocess.run(["python3", tool, previous, *args], check=True, capture_output=True)
+                env.update(YJ_AGENT_DOMAIN="agent.example.test", YJ_AGENT_MTLS_PREVIOUS_POLICY=str(previous))
+            serve(stack, cmd, port, env)
             front = unused_port()
             config = root / "nginx.conf"
+            def proxy(headers):
+                return f"""
+                    include {root}/{headers};
+                    proxy_pass http://{address}/api/agent;
+                    proxy_http_version 1.1;
+                    proxy_set_header Host $http_host;
+                    proxy_set_header Upgrade $http_upgrade;
+                    proxy_set_header Connection upgrade;
+                """
+            previous_location = "location = /previous {" + proxy("previous.conf") + "}" if cutover else ""
             config.write_text(f"""
                 pid {root}/nginx.pid;
                 error_log {root}/error.log;
@@ -94,25 +117,32 @@ class AgentMtlsProxy(unittest.TestCase):
                         ssl_certificate_key {root}/server.key;
                         ssl_client_certificate {root}/ca.pem;
                         ssl_verify_client optional;
-                        location = /api/agent {{
-                            include {root}/headers.conf;
-                            proxy_pass http://{address};
-                            proxy_http_version 1.1;
-                            proxy_set_header Upgrade $http_upgrade;
-                            proxy_set_header Connection upgrade;
-                        }}
+                        location = /api/agent {{ {proxy("headers.conf")} }}
+                        {previous_location}
                     }}
                 }}
             """)
             serve(stack, ["nginx", "-p", td, "-c", str(config), "-g", "daemon off;"], front)
-            for leaf, status in [(None, 403), ("other-client", 403), ("bound-client", 101)]:
-                with self.subTest(leaf=leaf):
+            cases = [("agent.example.test", "/api/agent", leaf, status)
+                     for leaf, status in [(None, 403), ("other-client", 403), ("bound-client", 101)]]
+            if cutover:
+                cases += [
+                    ("panel.example.test", "/previous", "other-client", 101),
+                    ("panel.example.test", "/previous", "bound-client", 403),
+                    ("panel.example.test", "/previous", None, 403),
+                    ("panel.example.test", "/api/agent", "bound-client", 403),
+                    ("agent.example.test", "/previous", "other-client", 403),
+                    ("unrelated.example.test", "/previous", "other-client", 421),
+                ]
+            for host, path, leaf, status in cases:
+                with self.subTest(leaf=leaf, host=host, path=path):
                     tls = ssl.create_default_context(cafile=str(root / "ca.pem"))
                     if leaf:
                         tls.load_cert_chain(root / (leaf + ".pem"), root / (leaf + ".key"))
                     con = http.client.HTTPSConnection("127.0.0.1", front, context=tls, timeout=4)
                     try:
-                        con.request("GET", "/api/agent", headers={
+                        con.request("GET", path, headers={
+                            "Host": host,
                             "Authorization": "Bearer " + token, "X-Probe-Node": "fixture-node",
                             "Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
                             "Sec-WebSocket-Key": base64.b64encode(os.urandom(16)).decode(),

@@ -91,3 +91,9 @@ location = /api/agent {
 - 对希望维持证书保护的节点，回退应使用另一个同样支持该功能的版本。回退到旧主控会失去服务端的证书绑定检查；带身份配置的新版 Agent 会拒绝这种连接。
 
 [Cloudflare 客户端证书](https://developers.cloudflare.com/ssl/client-certificates/) · [Nginx 客户端证书校验](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_verify_client)
+
+### 从已有严格 Worker 切换到源站验证
+
+先升级主控及各 Agent，保留原 Worker 路由、逐节点证书策略和回退副本。检查新副域名直接解析到源站且节点能访问其 443 端口。管理员进行分批迁移时，可在主控服务的临时 systemd drop-in 中用 `LoadCredential` 加载旧策略，将 `YJ_AGENT_MTLS_PREVIOUS_POLICY` 指向旧策略，并以 `YJ_AGENT_MIGRATION_CANARY` 指定首台节点 ID。运行 HTTPS 配置时设置 `YJ_KEEP_PREVIOUS_MTLS=1`，使旧主域名在迁移期间继续接收原 Worker 已验证且已绑定的证书。新副域名始终使用源站签发的证书。
+
+核对首台新证书、上报地址、心跳和真实 SSH 后，移除首台节点限制并重启主控。全部节点改用新副域名后移除旧策略环境项，重新运行普通 HTTPS 配置，让主域名停止接受 Agent WSS，最后撤下原 Worker 路由。保留离线节点的恢复入口直至完成迁移。

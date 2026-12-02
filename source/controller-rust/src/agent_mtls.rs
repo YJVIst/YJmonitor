@@ -43,8 +43,8 @@ fn single<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 }
 
 impl Policy {
-    pub fn configured() -> Result<Option<Self>, &'static str> {
-        let Some(path) = std::env::var_os("YJ_AGENT_MTLS_POLICY") else {
+    pub fn configured(setting: &str) -> Result<Option<Self>, &'static str> {
+        let Some(path) = std::env::var_os(setting) else {
             return Ok(None);
         };
         let path = Path::new(&path);

@@ -1003,7 +1003,8 @@ def setup(settings, configure, state, pair=None):
         content=render(domain,port,True,has_ipv6)
         include='    include '+str(safe_nginx_path(CONF.parent/'agent-mtls'/domain))+'/server-*.conf;'
         # Standalone TLS on the Agent vhost replaces any old single-host Agent location.
-        content=content.replace(include,f'    include {bindings.direct_dir()}/proof.conf;\n    location = /api/agent {{ return 404; }}')
+        main_agent = '' if os.environ.get('YJ_KEEP_PREVIOUS_MTLS') == '1' else '    location = /api/agent { return 404; }'
+        content = content.replace(include, f'    include {bindings.direct_dir()}/proof.conf;\n{main_agent}')
         content+=bindings.agent_server(agent,port,has_ipv6)
         for alias in aliases:
             content+=bindings.agent_server(alias,port,has_ipv6).replace('proxy_set_header Host '+alias+';', 'proxy_set_header Host '+agent+';')

@@ -27,7 +27,7 @@ bash /root/YJ.sh
 
 用安装结束显示的 HTTP 地址查看面板，初始管理员为 admin，密码随机生成。初始凭据保存在 /etc/YJ/initial-admin.json，仅 root 可读。更改密码后可以删除此文件。
 
-HTTP 不加密。添加节点与使用终端前，可以选择菜单 13，填写已解析域名，自动配置 Nginx、证书和 HTTPS 入口；Cloudflare 橙云支持见 [自动 HTTPS](自动HTTPS.md)。也可按 [反向代理文档](反向代理.md) 手动配置。主控与 Agent 始终使用 WSS，不因初始 HTTP 访问入口而降级。
+HTTP 不加密。添加节点与使用终端前，可以选择菜单 13，分别填写站点主域名和 Agent 副域名。主域名可使用 CDN，副域名必须仅 DNS 直达源站，用于节点接入和 mTLS。菜单会配置 Nginx、证书、续期和域名绑定。详细步骤见 [自动 HTTPS](自动HTTPS.md)。也可按 [反向代理文档](反向代理.md) 手动配置。主控与 Agent 始终使用 WSS，不因初始 HTTP 访问入口而降级。
 
 ## 管理菜单
 

@@ -437,11 +437,23 @@ pub(crate) fn authorize_agent(app: &App, c: &Context) -> ApiResult<(String, Stri
     if c.method != "GET" || !c.header("Origin").is_empty() {
         return denied(i, 403, "agent origin rejected");
     }
-    if let Some(host) = &app.0.agent_domain
-        && !c.header("Host").eq_ignore_ascii_case(host)
-    {
-        return denied(i, 421, "请使用绑定的 Agent 副域名");
-    }
+    // During an explicitly configured cutover, the old UI host still accepts
+    // only the old ingress's verified, individually bound client certificates.
+    let host = c.header("Host");
+    let policy = match &app.0.agent_domain {
+        Some(agent) if !host.eq_ignore_ascii_case(agent) => {
+            let Some(previous) = app.0.previous_agent_mtls.as_ref().filter(|_| {
+                app.0
+                    .origin
+                    .strip_prefix("https://")
+                    .is_some_and(|main| host.eq_ignore_ascii_case(main))
+            }) else {
+                return denied(i, 421, "请使用绑定的 Agent 副域名");
+            };
+            Some((previous, true))
+        }
+        _ => app.0.agent_mtls.as_ref().map(|p| (p, false)),
+    };
     let id = c.header("X-Probe-Node");
     let value = c
         .header("Authorization")
@@ -460,14 +472,18 @@ pub(crate) fn authorize_agent(app: &App, c: &Context) -> ApiResult<(String, Stri
         return denied(i, 401, "agent authentication failed");
     }
     let Some(certificate_verified) = crate::agent_mtls::authorize_issued(
-        app.0.agent_mtls.as_ref(),
+        policy.map(|(p, _)| p),
         id,
         &c.headers,
-        i.data
-            .secrets
-            .get(id)
-            .map(|s| s.client_pins.as_slice())
-            .unwrap_or_default(),
+        if policy.is_some_and(|(_, previous)| previous) {
+            &[]
+        } else {
+            i.data
+                .secrets
+                .get(id)
+                .map(|s| s.client_pins.as_slice())
+                .unwrap_or_default()
+        },
         app.0.agent_domain.is_some(),
     ) else {
         return denied(i, 403, "node client certificate required or invalid");

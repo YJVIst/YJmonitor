@@ -364,6 +364,8 @@ pub struct App(pub Arc<Shared>);
 pub struct Shared {
     pub agent_domain: Option<String>,
     pub agent_mtls: Option<crate::agent_mtls::Policy>,
+    pub previous_agent_mtls: Option<crate::agent_mtls::Policy>,
+    pub migration_canary: Option<String>,
     pub dir: PathBuf,
     pub origin: String,
     pub php_gateway: bool,
@@ -531,7 +533,11 @@ impl App {
         };
         let app = Self(Arc::new(Shared {
             agent_domain: crate::domains::configured(&origin)?,
-            agent_mtls: crate::agent_mtls::Policy::configured()?,
+            agent_mtls: crate::agent_mtls::Policy::configured("YJ_AGENT_MTLS_POLICY")?,
+            previous_agent_mtls: crate::agent_mtls::Policy::configured(
+                "YJ_AGENT_MTLS_PREVIOUS_POLICY",
+            )?,
+            migration_canary: std::env::var("YJ_AGENT_MIGRATION_CANARY").ok(),
             dir,
             origin,
             php_gateway,

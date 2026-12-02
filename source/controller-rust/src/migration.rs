@@ -145,6 +145,12 @@ fn start_next(app: &App) {
             .iter()
             .filter(|(id, t)| {
                 ["pending", "retry"].contains(&t.state.as_str())
+                    && (t.action != "reconfigure"
+                        || app
+                            .0
+                            .migration_canary
+                            .as_ref()
+                            .is_none_or(|canary| canary == *id))
                     && t.next <= at
                     && i.data.nodes.iter().any(|n| &n.public.id == *id)
                     && !i
