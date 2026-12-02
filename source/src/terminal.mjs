@@ -13,27 +13,48 @@ import {FitAddon} from './addon-fit.mjs';
 function createSession(api,root,dialog,onClose,onState,getRecord){
  const $=s=>root.querySelector(s),mount=$('#terminal-mount'),placeholder=$('.terminal-placeholder');
  const mobile=dialog.dataset.layout==='mobile';
- let phone=null;
+ let phone=null,fitFrame=0;
  let separateFiles=false,socket=null,term=null,fit=null,search=null,sendInput=()=>{},resize=null,touch=null,current=null,generation=0,connected=false,transferSession='',shellSession='',lookedForTransfers=false;
+ function fitVisible(){
+  if(!fit||!dialog.open||!mount.getClientRects().length)return;
+  const firstRow=!mobile&&dialog.classList.contains('is-expanded')&&mount.querySelector('.xterm-rows > div');
+  if(!firstRow){fit.fit();return;}
+  const proposed=fit.proposeDimensions(),row=firstRow.getBoundingClientRect();
+  if(!proposed||!row.height)return;
+  // In the expanded workspace even a fractional difference in rendered row height
+  // accumulates over the screen. Leave one full row above the file panel.
+  const divider=$('#terminal-bottom-resizer').getClientRects()[0];
+  const bottom=Math.min(mount.getBoundingClientRect().bottom,divider?.top??Infinity);
+  const visibleRows=Math.max(1,Math.floor((bottom-row.top)/row.height)-1);
+  const rows=Math.min(proposed.rows,visibleRows);
+  if(term.rows!==rows||term.cols!==proposed.cols)term.resize(proposed.cols,rows);
+ }
+ function queueFit(){
+  if(!fitFrame)fitFrame=requestAnimationFrame(()=>{fitFrame=0;fitVisible();});
+ }
  function claimFiles(id){if(transferSession)transferClaims.delete(transferSession);transferSession=id||'';if(transferSession)transferClaims.add(transferSession);}
  async function end(force=false){reconnect.reset();const id=shellSession;if(socket?.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'close'}));stop(true);if(id&&!force){try{await api('/api/admin/terminal-close','POST',{id},{keepalive:true});}catch(e){if(![401,404].includes(e.status)&&!e.staleSession){hint('结束会话尚未确认，网络恢复后请重试；脱离连接的会话将在 5 分钟后清理。');throw e;}}}shellSession='';files?.end();claimFiles('');}
 
  const reconnect=new TerminalRetry({retry:()=>{if(current&&dialog.open)start(true);},waiting:(delay,attempt,total)=>{state('等待重连');hint('连接中断，'+delay/1000+' 秒后重连（'+attempt+'/'+total+'）。将恢复原 SSH 会话。');}});
  const state=(value,ready=false)=>{$('#terminal-state').textContent=value;phone?.update(ready,value);onState(ready,value);};
  const hint=value=>{$('#terminal-hint').textContent=value;$('#terminal-footer-state').textContent=value;};
- function stop(clear=false){fileChannel?.stop();monitor?.stop();route?.stop();reconnect.cancel();keys.ready(false);sendInput=()=>{};files?.suspend();closePaste();commandReady(false);generation++;connected=false;if(socket){socket.onclose=null;socket.close(1000,'closed');socket=null;}resize?.disconnect();resize=null;state('已断开');if(clear){touch?.();touch=null;term?.dispose();term=null;fit=null;mount.replaceChildren();mount.hidden=true;placeholder.hidden=false;hint('关闭标签后可重新连接。');}else if(term){term.options.disableStdin=true;}}
+ function stop(clear=false){fileChannel?.stop();monitor?.stop();route?.stop();reconnect.cancel();keys.ready(false);sendInput=()=>{};files?.suspend();closePaste();commandReady(false);generation++;connected=false;if(socket){socket.onclose=null;socket.close(1000,'closed');socket=null;}resize?.disconnect();resize=null;cancelAnimationFrame(fitFrame);fitFrame=0;state('已断开');if(clear){touch?.();touch=null;term?.dispose();term=null;fit=null;mount.replaceChildren();mount.hidden=true;placeholder.hidden=false;hint('关闭标签后可重新连接。');}else if(term){term.options.disableStdin=true;}}
  function open(record){stop(true);current=record;if(phone)phone.setName(record.public.name);else{$('#terminal-title').textContent=record.public.name;$('#terminal-target').textContent=record.username+'@'+record.ip+':'+record.port;}state('未连接');hint(record.demo?'演示节点暂不支持 SSH。':record.public.online?'正在连接…':'节点暂未在线，请在上线后重新打开终端。');if(!dialog.open)dialog.showModal();if(!mobile)loadCommands();if(!record.demo)start();}
  async function start(automatic=false){if(!current||!dialog.open)return;const retrying=automatic===true;if(!retrying)reconnect.reset();if(!mobile&&!lookedForTransfers){lookedForTransfers=true;claimFiles(findTransferContext(current.public.id,transferClaims));}if(transferSession&&!files?.hasTransfers()&&connected)claimFiles('');stop(true);const run=generation;hint('正在请求终端授权…');state('连接中');
   try{const result=await api('/api/admin/terminal-ticket','POST',{id:current.public.id});if(run!==generation||!dialog.open)return;
    term=new Terminal({fontFamily:'Consolas, "Cascadia Mono", "SFMono-Regular", Menlo, "DejaVu Sans Mono", "Liberation Mono", monospace',fontSize:mobile?14:13,lineHeight:mobile?1.15:1.25,minimumContrastRatio:4.5,scrollback:5000,cursorBlink:true,allowProposedApi:false,disableStdin:true,allowTransparency:!mobile,theme:terminalAppearance({mobile})});fit=new FitAddon();term.loadAddon(fit);search=new SearchAddon();term.loadAddon(search);
    // Block terminal-controlled links, clipboard access and window operations.
    term.parser.registerOscHandler(52,()=>true);term.parser.registerOscHandler(8,()=>true);term.parser.registerOscHandler(0,()=>true);term.parser.registerOscHandler(2,()=>true);
-   placeholder.hidden=true;mount.hidden=false;term.open(mount);let searchShortcut=false;term.attachCustomKeyEventHandler(e=>{if(e.type==='keydown'&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){searchShortcut=true;e.preventDefault();return false;}if(e.type==='keyup'&&searchShortcut&&e.key.toLowerCase()==='f'){searchShortcut=false;keys.search();e.preventDefault();return false;}return true;});fit.fit();touch=terminalTouch(term);
+   placeholder.hidden=true;mount.hidden=false;term.open(mount);let searchShortcut=false;term.attachCustomKeyEventHandler(e=>{if(e.type==='keydown'&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='f'){searchShortcut=true;e.preventDefault();return false;}if(e.type==='keyup'&&searchShortcut&&e.key.toLowerCase()==='f'){searchShortcut=false;keys.search();e.preventDefault();return false;}return true;});fitVisible();touch=terminalTouch(term);
    socket=new WebSocket(new URL('/api/terminal',location.href).href.replace(/^https:/,'wss:'));socket.binaryType='arraybuffer';const ws=socket;let failure='',retryDecision=null;
    const send=(data)=>{if(ws.readyState===WebSocket.OPEN)ws.send(data);};
    const input=data=>{if(!connected||ws.readyState!==WebSocket.OPEN)return;if(ws.bufferedAmount>128*1024){stop();hint('输入过快，连接已关闭。');return;}for(let i=0;i<data.length;i+=16384)send(data.slice(i,i+16384));};
    sendInput=value=>input(new TextEncoder().encode(value));term.onData(value=>sendInput(keys.transform(value)));term.onBinary(value=>input(Uint8Array.from(value,c=>c.charCodeAt(0)&255)));
-   term.onResize(({cols,rows})=>{if(connected)send(JSON.stringify({type:'resize',cols,rows}));});resize=new ResizeObserver(()=>{if(dialog.open&&term&&mount.getClientRects().length)fit.fit();});resize.observe(mount);
+   term.onResize(({cols,rows})=>{if(connected)send(JSON.stringify({type:'resize',cols,rows}));});resize=new ResizeObserver(entries=>{
+    if(!mobile&&dialog.classList.contains('is-expanded'))queueFit();
+    else if(entries.some(entry=>entry.target===mount))fitVisible();
+   });resize.observe(mount);
+   const renderedRows=!mobile&&mount.querySelector('.xterm-rows');if(renderedRows)resize.observe(renderedRows);
    ws.onopen=()=>{if(run===generation&&dialog.open)send(JSON.stringify({type:'authorize',ticket:result.ticket,transferSession,shellSession,cols:term.cols,rows:term.rows}));};
    ws.onmessage=event=>{if(run!==generation)return;if(typeof event.data==='string'){let message;try{message=JSON.parse(event.data);}catch{stop();return;}if(message.type==='session'){shellSession=message.shellSession||'';return;}if(message.type==='file_result'){files?.receive(message);return;}if(message.type==='ready'){
     connected=true;reconnect.connected();claimFiles(message.transferSession);shellSession=message.shellSession||'';
@@ -81,13 +102,12 @@ function createSession(api,root,dialog,onClose,onState,getRecord){
  function openPaste(){if(!connected||term?.options.disableStdin)return;$('#paste-error').textContent='';$('#terminal-paste-dialog').showModal();$('#terminal-paste-input').focus();}
  $('#paste-close').addEventListener('click',closePaste);$('#paste-cancel').addEventListener('click',closePaste);$('#terminal-paste-dialog').addEventListener('close',()=>{$('#terminal-paste-input').value='';});
  $('#terminal-paste-form').addEventListener('submit',event=>{event.preventDefault();const script=$('#terminal-paste-input').value.replace(/\r\n?/g,'\n').trimEnd();const bytes=new TextEncoder().encode(script+'\n');if(!script.trim()){return;}if(bytes.length>8192||/[\x00-\x08\x0b-\x1f\x7f]/.test(script)){$('#paste-error').textContent='命令最多 8192 字节，且不能含特殊控制字符。';return;}if(!connected||socket?.readyState!==WebSocket.OPEN){$('#paste-error').textContent='连接已断开，请重新连接。';return;}if(socket.bufferedAmount>128*1024){$('#paste-error').textContent='正在发送其他内容，请稍后重试。';return;}socket.send(bytes);closePaste();term.focus();});
- $('#terminal-close').addEventListener('click',onClose);$('#terminal-maximize').addEventListener('click',()=>{const active=dialog.classList.toggle('is-expanded');$('#terminal-maximize').setAttribute('aria-pressed',String(active));$('#terminal-maximize').textContent=active?'还原':'展开';requestAnimationFrame(()=>fit?.fit());});
- const keys=createTerminalKeys({root,mobile,getTerm:()=>term,getSearch:()=>search,send:value=>sendInput(value),paste:openPaste,fit:()=>requestAnimationFrame(()=>fit?.fit())});
- const files=mobile?null:createFileBrowser({dialog,scope:root,onCommands:loadCommands,send:(value,action)=>{if(separateFiles&&!isInspection(action)){fileChannel.send(value);return;}if(!connected||socket?.readyState!==WebSocket.OPEN)throw Error('SSH 连接已断开');if(socket.bufferedAmount>128*1024)throw Error('正在发送其他内容，请稍后重试');socket.send(value);},onResize:()=>{if(term&&mount.getClientRects().length)fit?.fit();},onTerminal:()=>{if(connected)term?.focus();}});
+ $('#terminal-close').addEventListener('click',onClose);$('#terminal-maximize').addEventListener('click',()=>{const active=dialog.classList.toggle('is-expanded');$('#terminal-maximize').setAttribute('aria-pressed',String(active));$('#terminal-maximize').textContent=active?'还原':'展开';queueFit();});
+ const keys=createTerminalKeys({root,mobile,getTerm:()=>term,getSearch:()=>search,send:value=>sendInput(value),paste:openPaste,fit:queueFit});
+ const files=mobile?null:createFileBrowser({dialog,scope:root,onCommands:loadCommands,send:(value,action)=>{if(separateFiles&&!isInspection(action)){fileChannel.send(value);return;}if(!connected||socket?.readyState!==WebSocket.OPEN)throw Error('SSH 连接已断开');if(socket.bufferedAmount>128*1024)throw Error('正在发送其他内容，请稍后重试');socket.send(value);},onResize:fitVisible,onTerminal:()=>{if(connected)term?.focus();}});
  const fileChannel=mobile?null:createFileChannel({api,onReady:context=>{if(connected)files.ready(true,context);},onMessage:message=>files.receive(message),onDisconnect:()=>files.suspendFiles(),onStatus:message=>files.status(message)});
  const monitor=mobile?null:createTerminalMonitor({root,getRecord,connected:()=>connected,request:files.request,onVolumes:files.setVolumes});
  const route=mobile?null:createRouteView({root,api,getRecord,connected:()=>connected,getTransfer:()=>transferSession});
- const fitVisible=()=>{if(term&&mount.getClientRects().length)fit?.fit();};
  if(mobile)phone=createMobileTerminal({root,dialog,getTerm:()=>term,close:onClose,loadCommands,fit:fitVisible,resetKeys:()=>keys.reset()});
  async function confirmClose(){reconnect.cancel();if(!files)return true;const discard=await files.confirmDiscard();if(!discard&&!connected){state('已断开');if(!reconnect.schedule())hint('自动重试已结束，请保留文件修改后关闭标签并重新连接。');}return discard;}
  return {open,confirm:confirmClose,fit:fitVisible,back:()=>phone?.back(),deactivate:()=>{keys.reset();phone?.reset();},refresh:()=>{monitor?.refresh();route?.refresh();},destroy:async(force=false)=>{await end(force);monitor?.destroy();route?.destroy();keys.destroy();files?.destroy();commandDisposed=true;commandLoad++;current=null;}};
