@@ -17,16 +17,21 @@ function createSession(api,root,dialog,onClose,onState,getRecord){
  let separateFiles=false,socket=null,term=null,fit=null,search=null,sendInput=()=>{},resize=null,touch=null,current=null,generation=0,connected=false,transferSession='',shellSession='',lookedForTransfers=false;
  function fitVisible(){
   if(!fit||!dialog.open||!mount.getClientRects().length)return;
-  const firstRow=!mobile&&dialog.classList.contains('is-expanded')&&mount.querySelector('.xterm-rows > div');
-  if(!firstRow){fit.fit();return;}
-  const proposed=fit.proposeDimensions(),row=firstRow.getBoundingClientRect();
-  if(!proposed||!row.height)return;
-  // In the expanded workspace even a fractional difference in rendered row height
-  // accumulates over the screen. Leave one full row above the file panel.
-  const divider=$('#terminal-bottom-resizer').getClientRects()[0];
-  const bottom=Math.min(mount.getBoundingClientRect().bottom,divider?.top??Infinity);
-  const visibleRows=Math.max(1,Math.floor((bottom-row.top)/row.height)-1);
-  const rows=Math.min(proposed.rows,visibleRows);
+  const grid=!mobile&&mount.querySelector('.xterm-rows');
+  if(!grid?.firstElementChild){fit.fit();return;}
+  const proposed=fit.proposeDimensions();
+  if(!proposed)return;
+  // Use the distance covered by all rendered rows. A single row's box does
+  // not include spacing between rows or rounding accumulated down the grid.
+  const first=grid.firstElementChild.getBoundingClientRect();
+  const last=grid.lastElementChild.getBoundingClientRect();
+  const count=grid.childElementCount;
+  const pitch=count>1?(last.top-first.top)/(count-1):first.height;
+  if(pitch<=0||last.height<=0)return;
+  const bounds=mount.getBoundingClientRect();
+  const bottom=Math.min(bounds.bottom,mount.parentElement.getBoundingClientRect().bottom-pitch);
+  const available=bottom-Math.max(bounds.top,first.top);
+  const rows=Math.max(1,Math.min(proposed.rows,1+Math.floor((available-last.height)/pitch)));
   if(term.rows!==rows||term.cols!==proposed.cols)term.resize(proposed.cols,rows);
  }
  function queueFit(){
@@ -51,7 +56,7 @@ function createSession(api,root,dialog,onClose,onState,getRecord){
    const input=data=>{if(!connected||ws.readyState!==WebSocket.OPEN)return;if(ws.bufferedAmount>128*1024){stop();hint('输入过快，连接已关闭。');return;}for(let i=0;i<data.length;i+=16384)send(data.slice(i,i+16384));};
    sendInput=value=>input(new TextEncoder().encode(value));term.onData(value=>sendInput(keys.transform(value)));term.onBinary(value=>input(Uint8Array.from(value,c=>c.charCodeAt(0)&255)));
    term.onResize(({cols,rows})=>{if(connected)send(JSON.stringify({type:'resize',cols,rows}));});resize=new ResizeObserver(entries=>{
-    if(!mobile&&dialog.classList.contains('is-expanded'))queueFit();
+    if(!mobile)queueFit();
     else if(entries.some(entry=>entry.target===mount))fitVisible();
    });resize.observe(mount);
    const renderedRows=!mobile&&mount.querySelector('.xterm-rows');if(renderedRows)resize.observe(renderedRows);
