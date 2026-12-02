@@ -6,6 +6,31 @@ pub const MAX_CHUNK: usize = 16 * 1024;
 pub const WINDOW: usize = 16;
 // Four UI tabs with separate shell, browsing and transfer streams, plus cleanup/inspection.
 pub const MAX_TUNNELS: usize = 16;
+pub fn is_vm(id: &str) -> bool {
+    matches!(
+        id,
+        "kvm"
+            | "amazon"
+            | "qemu"
+            | "bochs"
+            | "xen"
+            | "uml"
+            | "vmware"
+            | "oracle"
+            | "microsoft"
+            | "zvm"
+            | "parallels"
+            | "bhyve"
+            | "qnx"
+            | "acrn"
+            | "powervm"
+            | "apple"
+            | "sre"
+            | "google"
+            | "vm-other"
+    )
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Volume {
     pub name: String,
@@ -46,6 +71,8 @@ pub struct Metrics {
     pub cpu: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_temperature_c: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_steal: Option<f64>,
     pub cpu_model: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub virtualization: Option<String>,

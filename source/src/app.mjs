@@ -95,12 +95,16 @@ function patchCpuTemperature(element,node){
  if(element.hidden===available)element.hidden=!available;
  setText(element,available?'温度 '+display(Math.round(c*10)/10)+'°C':'');
 }
+function stealAvailable(node){
+ return node.online&&finite(node.cpuSteal)&&node.cpuSteal>=0&&node.cpuSteal<=100;
+}
 function buildMetrics(view){
  const {card,node}=view, content=card.querySelector('.card-metrics');
  const cpu=el('div','cpu-block'),amount=el('div'),value=el('div','cpu-value'),number=el('span');
  value.append(number);if(node.online)value.append(el('span','unit','%'));
  const label=el('div','cpu-readings'),temperature=el('span','cpu-temperature');
- label.append(el('span','metric-label','CPU 使用率'),temperature);
+ const steal=el('span','cpu-steal');steal.title='vCPU 等待宿主机调度的时间占比';
+ label.append(el('span','metric-label','CPU 使用率'),temperature,steal);
  amount.append(label,value);
  const chart=el('div',node.online?'sparkline live-chart':'sparkline-offline',node.online?'':'等待重新连接');
  const strip=el('div','chart-strip');if(node.online)chart.append(strip);cpu.append(amount,chart);
@@ -115,7 +119,7 @@ function buildMetrics(view){
  let swap;
  if(hasSwap(node)){const label=el('span','swap-label'),wrap=el('div','memory-swap');swap=el('span','swap-usage');label.append(icon('swap'),document.createTextNode('Swap'));wrap.append(label,swap);resources[0].row.classList.add('memory-resource');resources[0].row.append(wrap);}
  const net=networkUI.card(node);content.replaceChildren(cpu,grid,net);
- Object.assign(view,{number,value,temperature,strip,chart,resources,swap,net});
+ Object.assign(view,{number,value,temperature,steal,strip,chart,resources,swap,net});
 }
 function plotHistory(view,samples,motion,at,defaultPeriod){
  const previous=view.history||[];
@@ -148,6 +152,10 @@ function updateMetrics(view){
  const painted=view.lastPainted;
  if(!painted||painted.cpuTemperatureC!==n.cpuTemperatureC||painted.virtualization!==n.virtualization)
   patchCpuTemperature(view.temperature,n);
+ if(!painted||n.cpuSteal!==painted.cpuSteal){
+  view.steal.hidden=!stealAvailable(n);
+  if(!view.steal.hidden)setText(view.steal,'Steal '+n.cpuSteal.toFixed(1)+'%');
+ }
  if(!painted||n.cpu!==painted.cpu){
   setText(view.number,n.online&&finite(n.cpu)?n.cpu.toFixed(1):'—');
   view.value.classList.toggle('warning',n.cpu>=85);
@@ -278,6 +286,11 @@ function createDetail(node){
  const viewport=el('div','live-chart'),strip=el('div','chart-strip'),graph={chart:viewport,strip};
  viewport.setAttribute('role','img');viewport.append(strip);
  const axis=el('div','chart-axis');axis.append(el('span','','最近 2 分钟'),el('span','','现在'));chart.append(chartHeader,viewport,axis);
+ const stealChart=el('section','detail-chart steal-chart'),stealHeader=el('div','section-heading'),stealValue=el('span');
+ stealHeader.append(el('h3','','Steal · 宿主机调度等待'),stealValue);
+ const stealViewport=el('div','live-chart'),stealStrip=el('div','chart-strip'),stealGraph={chart:stealViewport,strip:stealStrip};
+ stealViewport.setAttribute('role','img');stealViewport.append(stealStrip);
+ stealChart.append(stealHeader,stealViewport,axis.cloneNode(true));
  const notice=el('p','dialog-notice'),resources=el('section','detail-memory'),memoryHeader=el('div','section-heading');
  memoryHeader.append(el('h3','','内存'),el('span','','已用 / 总量'));
  const memoryList=el('ul','detail-usage-list detail-resource-row');
@@ -286,7 +299,7 @@ function createDetail(node){
  const disks=el('section'),diskHeader=el('div','section-heading'),count=el('span'),list=el('ul','detail-usage-list disk-list'),rows=[];
  diskHeader.append(el('h3','','磁盘'),count);disks.append(diskHeader,list);
  const network=networkUI.detail();
- root.replaceChildren(heading,hardware,chart,notice,resources,disks,network.section);
+ root.replaceChildren(heading,hardware,chart,stealChart,notice,resources,disks,network.section);
  const updateAdmin=admin?.decorateDetail(root,node);
  let previous;
  function update(n){
@@ -310,6 +323,14 @@ function createDetail(node){
    graph.motion?.cancel();graph.motion=null;graph.history=null;
    setText(notice,'最后一次上报于 '+n.lastSeenMinutes+' 分钟前。节点离线后暂停显示使用率，避免将过期数据作为当前状态。');
   }
+  stealChart.hidden=!stealAvailable(n);
+  if(!stealChart.hidden){
+   const value=n.cpuSteal.toFixed(1)+'%';
+   setText(stealValue,value);stealViewport.setAttribute('aria-label','Steal 趋势，当前 '+value);
+   plotHistory(stealGraph,n.stealHistory??[n.cpuSteal],previous?.online&&!reducedMotion.matches,performance.now(),3000);
+  }else{
+   stealGraph.motion?.cancel();stealGraph.motion=null;stealGraph.history=null;
+  }
   memory.update('物理内存',n.memory,n.online);
   const has=hasSwap(n);if(swap.item.hidden===has)swap.item.hidden=!has;if(has)swap.update('Swap',n.swap,n.online);
   setText(count,n.disks.length+' 个卷 · 容量单位 GiB');
@@ -320,7 +341,7 @@ function createDetail(node){
   });
   network.update(n);updateAdmin?.();previous=n;
  }
- return {id:node.id,update,destroy:()=>graph.motion?.cancel()};
+ return {id:node.id,update,destroy:()=>{graph.motion?.cancel();stealGraph.motion?.cancel();}};
 }
 function showDetail(node){
  if(detailView?.id!==node.id){detailView?.destroy();detailView=createDetail(node);}

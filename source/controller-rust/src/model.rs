@@ -70,6 +70,14 @@ pub struct PublicNode {
     pub cpu: Option<f64>,
     #[serde(rename = "cpuTemperatureC", skip_serializing_if = "Option::is_none")]
     pub cpu_temperature_c: Option<f64>,
+    #[serde(rename = "cpuSteal", skip_serializing_if = "Option::is_none")]
+    pub cpu_steal: Option<f64>,
+    #[serde(
+        rename = "stealHistory",
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_default"
+    )]
+    pub steal_history: Vec<f64>,
     #[serde(rename = "memory")]
     pub memory: Resource,
     #[serde(rename = "swap")]
@@ -85,10 +93,28 @@ pub struct PublicNode {
 }
 
 impl PublicNode {
+    pub fn set_cpu_steal(&mut self, value: Option<f64>) {
+        self.cpu_steal = value.filter(|n| {
+            (0.0..=100.0).contains(n)
+                && self
+                    .virtualization
+                    .as_deref()
+                    .is_some_and(vistart_probe_agent::wire::is_vm)
+        });
+        if let Some(value) = self.cpu_steal {
+            self.steal_history.push(value);
+            let excess = self.steal_history.len().saturating_sub(40);
+            self.steal_history.drain(..excess);
+        } else {
+            self.steal_history.clear();
+        }
+    }
+
     pub fn mark_offline(&mut self) {
         self.online = false;
         self.latency_ms = None;
         self.cpu_temperature_c = None;
+        self.set_cpu_steal(None);
     }
 }
 
@@ -416,5 +442,37 @@ impl Default for TelegramConfig {
             offline: true,
             renewal: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod live_metric_tests {
+    use super::*;
+
+    #[test]
+    fn old_nodes_and_missing_samples_do_not_gain_live_readings() {
+        let mut node: PublicNode = serde_json::from_value(serde_json::json!({
+            "online":true,"virtualization":"kvm"
+        }))
+        .unwrap();
+        assert!(node.cpu_steal.is_none());
+        for i in 0..45 {
+            node.set_cpu_steal(Some(i as f64));
+        }
+        assert_eq!(node.steal_history.len(), 40);
+        assert_eq!(node.steal_history[0], 5.0);
+        node.set_cpu_steal(None);
+        assert!(node.steal_history.is_empty());
+        node.virtualization = Some("docker".into());
+        node.set_cpu_steal(Some(2.0));
+        assert!(node.cpu_steal.is_none());
+        node.virtualization = Some("kvm".into());
+        node.set_cpu_steal(Some(101.0));
+        assert!(node.cpu_steal.is_none());
+        node.set_cpu_steal(Some(0.0));
+        assert_eq!(node.cpu_steal, Some(0.0));
+        node.mark_offline();
+        let value = serde_json::to_value(node).unwrap();
+        assert!(value.get("cpuSteal").is_none() && value.get("stealHistory").is_none());
     }
 }

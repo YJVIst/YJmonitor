@@ -33,6 +33,7 @@ fn net_text(path: impl AsRef<Path>) -> String {
 struct Cpu {
     total: u64,
     idle: u64,
+    steal: Option<u64>,
 }
 fn parse_cpu(raw: &str) -> Result<Cpu> {
     let fields: Vec<_> = raw
@@ -41,18 +42,45 @@ fn parse_cpu(raw: &str) -> Result<Cpu> {
         .unwrap_or("")
         .split_whitespace()
         .collect();
-    if fields.len() < 9 || fields[0] != "cpu" {
+    if fields.len() < 5 || fields[0] != "cpu" {
         return Err("cpu unavailable");
     }
     let mut sample = Cpu::default();
     for (i, f) in fields.iter().enumerate().take(9).skip(1) {
         let value = f.parse::<u64>().map_err(|_| "cpu invalid")?;
         sample.total = sample.total.checked_add(value).ok_or("cpu overflow")?;
+        if i == 8 {
+            sample.steal = Some(value);
+        }
         if i == 4 || i == 5 {
             sample.idle = sample.idle.checked_add(value).ok_or("cpu overflow")?;
         }
     }
     Ok(sample)
+}
+fn cpu_interval(previous: Option<Cpu>, now: Cpu, vm: bool) -> (f64, Option<f64>) {
+    let Some(old) = previous else {
+        return (0.0, None);
+    };
+    let Some(total) = now.total.checked_sub(old.total).filter(|v| *v > 0) else {
+        return (0.0, None);
+    };
+    let Some(busy) = now
+        .idle
+        .checked_sub(old.idle)
+        .and_then(|idle| total.checked_sub(idle))
+    else {
+        return (0.0, None);
+    };
+    // Some hypervisors export a permanent zero. A positive boot counter confirms accounting,
+    // even when the current interval has no steal.
+    let steal = now
+        .steal
+        .filter(|v| vm && *v > 0)
+        .and_then(|v| v.checked_sub(old.steal?))
+        .filter(|delta| *delta <= busy);
+    let pct = |ticks: u64| (1000.0 * ticks as f64 / total as f64).round() / 10.0;
+    (pct(busy - steal.unwrap_or(0)), steal.map(pct))
 }
 fn memory(raw: &str) -> Result<(u64, u64, u64, u64)> {
     let mut values = HashMap::new();
@@ -244,7 +272,7 @@ fn rate(now: u64, old: u64, seconds: f64, same: bool) -> Option<f64> {
     }
 }
 pub struct Collector {
-    previous: Cpu,
+    previous: Option<Cpu>,
     network_previous: HashMap<String, NetSample>,
     model: String,
     virtualization: Option<String>,
@@ -290,7 +318,7 @@ impl Collector {
             .count()
             .clamp(1, 8192);
         Self {
-            previous: parse_cpu(&stat).unwrap_or_default(),
+            previous: parse_cpu(&stat).ok(),
             network_previous: HashMap::new(),
             model,
             virtualization: None,
@@ -362,15 +390,7 @@ impl Collector {
     }
     pub fn sample(&mut self, country: &crate::country::Country) -> Result<Metrics> {
         let now = parse_cpu(&read_text("/proc/stat", 4 * 1024 * 1024)?)?;
-        let mut usage = 0.0;
-        if now.total > self.previous.total && now.idle >= self.previous.idle {
-            let total = now.total - self.previous.total;
-            let idle = now.idle - self.previous.idle;
-            if idle <= total {
-                usage = 100.0 * (total - idle) as f64 / total as f64;
-            }
-        }
-        self.previous = now;
+        let previous = self.previous.replace(now);
         let (memory_total, memory_used, swap_total, swap_used) =
             memory(&read_text("/proc/meminfo", 1024 * 1024)?)?;
         let uptime = net_text("/proc/uptime")
@@ -383,6 +403,7 @@ impl Collector {
         let virtualization = self
             .virtualization
             .get_or_insert_with(crate::virtualization::detect);
+        let (usage, cpu_steal) = cpu_interval(previous, now, crate::wire::is_vm(virtualization));
         let cpu_temperature_c = if virtualization == "physical" {
             crate::temperature::read_cpu_temperature(
                 Path::new("/sys/class/hwmon"),
@@ -399,7 +420,8 @@ impl Collector {
             network_available,
             network,
             latency_probe: true,
-            cpu: (usage * 10.0).round() / 10.0,
+            cpu: usage,
+            cpu_steal,
             cpu_model: self.model.clone(),
             virtualization: Some(virtualization.clone()),
             cpu_temperature_c,
@@ -435,6 +457,21 @@ mod tests {
         assert_eq!(c.total, 621);
         assert_eq!(c.idle, 450);
         assert!(parse_cpu("cpu -1 2 3 4 5 6 7 8").is_err());
+    }
+    #[test]
+    fn steal_is_guest_wait_not_active_cpu() {
+        let base = parse_cpu("cpu 100 0 0 400 0 0 0 10").unwrap();
+        let next = parse_cpu("cpu 120 0 0 470 0 0 0 20").unwrap();
+        assert_eq!(cpu_interval(Some(base), next, true), (20.0, Some(10.0)));
+        assert_eq!(cpu_interval(Some(base), next, false).1, None);
+        let idle = parse_cpu("cpu 120 0 0 480 0 0 0 20").unwrap();
+        assert_eq!(cpu_interval(Some(next), idle, true), (0.0, Some(0.0)));
+        assert_eq!(cpu_interval(Some(next), base, true).1, None);
+        assert_eq!(cpu_interval(None, next, true).1, None);
+        let legacy = parse_cpu("cpu 120 0 0 481").unwrap();
+        assert_eq!(cpu_interval(Some(base), legacy, true).1, None);
+        let unsupported = parse_cpu("cpu 120 0 0 481 0 0 0 0").unwrap();
+        assert_eq!(cpu_interval(Some(legacy), unsupported, true).1, None);
     }
     #[test]
     fn memory_available_fallback_and_swap() {

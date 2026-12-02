@@ -368,6 +368,7 @@ fn apply(i: &mut Inner, id: &str, m: Metrics) -> bool {
             "unknown".into()
         }
     });
+    n.public.set_cpu_steal(m.cpu_steal);
     n.public.cores = m.cores as i64;
     n.public.arch = m.arch;
     n.public.system = m.system;
