@@ -1,5 +1,7 @@
 """Regression coverage for legacy and coexisting Agent authorization records."""
 import base64
+from contextlib import redirect_stdout
+import io
 import importlib.machinery
 import importlib.util
 import os
@@ -28,6 +30,30 @@ class AgentMenuTests(unittest.TestCase):
         for bad in ('wss://host/api/agent?token=secret','wss://me:secret@host/api/agent',
                     'https://example.test/api/agent','wss://ex\x1b[31m/api/agent'):
             self.assertFalse(menu.safe_url(bad,'wss'))
+
+    def test_menu_preserves_narrow_layout_and_honours_no_color(self):
+        unit = 'vistart-probe-agent'
+        item = dict(unit=unit, endpoint='wss://agent.example.test/api/agent',
+                    site='https://example.test', node='test-node', status='上报正常', at='暂无')
+        snapshot = {unit: item}
+        for columns in (40, 79, 80, 120):
+            with self.subTest(columns=columns):
+                output = io.StringIO()
+                with patch.object(menu.shutil, 'get_terminal_size', return_value=os.terminal_size((columns, 24))), \
+                     patch.object(output, 'isatty', return_value=True), \
+                     patch.dict(os.environ, {'TERM': 'xterm-256color', 'NO_COLOR': '1'}), \
+                     redirect_stdout(output):
+                    menu.show_menu(snapshot)
+                screen = output.getvalue()
+                self.assertNotIn('\x1b', screen)
+                self.assertIn(item['endpoint'], screen)
+                if columns < 80:
+                    self.assertIn('1. wss://agent.example.test/api/agent  [上报正常]', screen)
+                    self.assertIn('5 实时日志    0 退出', screen)
+                else:
+                    self.assertIn('1 个实例', screen)
+                    self.assertIn('[5] 实时日志', screen)
+                    self.assertIn('[4] 卸载全部实例', screen)
 
     @unittest.skipUnless(os.geteuid() == 0, 'replacement restores file ownership')
     def test_original_double_marker_and_mixed_authorized_keys(self):

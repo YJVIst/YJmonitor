@@ -10,10 +10,12 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 from urllib.parse import urlsplit
 
@@ -100,16 +102,62 @@ def info(name):
             if isinstance(at, int) and 0 < at <= time.time() + 60 else '暂无'}
 
 
-def show(names):
-    if not names:
+def show_list(snapshot):
+    if not snapshot:
         print('本机未发现 YJmonitor Agent。')
-    snapshot = {n: info(n) for n in names}
     for index, (name, item) in enumerate(snapshot.items(), 1):
         print(f"{index}. {item['endpoint']}  [{item['status']}]")
         if item['site']:
             print(f"   主控面板  {item['site']}")
         print(f"   服务  {name}    节点 ID  {item['node']}    最近确认  {item['at']}")
-    return snapshot
+
+
+def show_menu(snapshot):
+    width = min(shutil.get_terminal_size().columns, 80)
+    if width < 80:
+        print('\nYJmonitor 被控管理')
+        show_list(snapshot)
+        print('\n1 刷新连接信息    2 查看实例日志    3 卸载指定实例    4 卸载全部实例    5 实时日志    0 退出')
+        return
+
+    color = sys.stdout.isatty() and os.environ.get('TERM') != 'dumb' and 'NO_COLOR' not in os.environ
+
+    def paint(value, code):
+        return f'\033[{code}m{value}\033[0m' if color else value
+
+    def detail(label, value):
+        # These validated URLs, unit names and IDs can exceed a terminal line.
+        # Keep continuation lines aligned and leave the entire value selectable.
+        indent = ' ' * 14
+        lines = textwrap.wrap(value, width=max(1, width - len(indent)), break_on_hyphens=False)
+        print('    ' + paint(label, '2') + '  ' + ('\n' + indent).join(lines))
+
+    def choices(items, code):
+        keys = [paint(f'[{key}]', code) + ' ' + label for key, label in items]
+        print('    '.join(keys))
+
+    print('\n' + paint('YJnode', '1;36') + '  被控管理' + paint(f'  ·  {len(snapshot)} 个实例', '2'))
+    print(paint('─' * width, '36'))
+    if not snapshot:
+        print('本机未发现 YJmonitor Agent。')
+    for index, item in enumerate(snapshot.values(), 1):
+        status = item['status']
+        tone = {'上报正常': '32', '已停止': '31'}.get(status, '33')
+        header = paint(f'[{index}]', '1') + '  ' + paint(status, tone)
+        print(header + paint('    最近确认  ' + item['at'], '2'))
+        if item['site']:
+            detail('主控面板', item['site'])
+        detail('上报地址', item['endpoint'])
+        detail('系统服务', item['unit'])
+        detail('节点 ID ', item['node'])
+        print()
+    print(paint('操作', '1'))
+    if snapshot:
+        choices([('1', '刷新状态'), ('2', '查看日志'), ('5', '实时日志')], '36')
+        choices([('3', '卸载指定实例'), ('4', '卸载全部实例')], '31')
+    else:
+        choices([('1', '刷新状态')], '36')
+    choices([('0', '退出')], '2')
 
 
 def select(names):
@@ -415,15 +463,14 @@ def main():
         apply_removal()
         return
     if sys.argv[1:] == ['list']:
-        show(installed())
+        show_list({name: info(name) for name in installed()})
         return
     if sys.argv[1:]:
         raise SystemExit('用法：YJnode 或 YJnode list')
     while True:
         names = installed()
-        print('\nYJmonitor 被控管理')
-        snapshot = show(names)
-        print('\n1 刷新连接信息    2 查看实例日志    3 卸载指定实例    4 卸载全部实例    5 实时日志    0 退出')
+        snapshot = {name: info(name) for name in names}
+        show_menu(snapshot)
         action = input('请选择：').strip()
         if action == '0':
             return
