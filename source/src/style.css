@@ -156,3 +156,12 @@
 .cpu-readings{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}
 .cpu-temperature,.cpu-steal{color:var(--muted);font-size:11px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .detail-chart .cpu-readings{justify-content:flex-end}
+
+.node-environment>span:first-child{flex:none}
+.node-system .system-value{min-width:0;color:var(--text);overflow-wrap:anywhere}
+.detail-cores{margin:20px 0}
+.core-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));gap:11px 16px;margin:0;padding:12px 14px;list-style:none;background:var(--inset);border:1px solid var(--line);border-radius:12px}
+.core-item{min-width:0}
+.core-reading{display:flex;align-items:baseline;justify-content:space-between;gap:4px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.core-reading strong{font-weight:550;color:var(--text)}
+.core-item .metric-meter{margin-top:4px}

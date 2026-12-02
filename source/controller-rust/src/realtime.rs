@@ -276,7 +276,12 @@ fn latency_reply(pending: &mut Option<(String, Instant)>, nonce: &str, at: Insta
 pub fn valid_metrics(m: &Metrics) -> bool {
     if !m.cpu.is_finite()
         || !(0.0..=100.0).contains(&m.cpu)
-        || !(1..=8192).contains(&m.cores)
+        || !(1..=vistart_probe_agent::wire::MAX_CPUS).contains(&m.cores)
+        || m.cpu_cores.len() > vistart_probe_agent::wire::MAX_CPUS
+        || m.cpu_cores
+            .iter()
+            .flatten()
+            .any(|value| !(0.0..=100.0).contains(value))
         || !valid_text(&m.cpu_model, 256)
         || !valid_text(&m.system, 128)
         || !valid_text(&m.arch, 16)
@@ -356,6 +361,7 @@ fn apply(i: &mut Inner, id: &str, m: Metrics) -> bool {
     n.public.online = true;
     n.public.pending = false;
     n.public.cpu = Some(m.cpu);
+    n.public.cpu_cores = m.cpu_cores;
     n.public.cpu_model = m.cpu_model;
     n.public.cpu_temperature_c = m.cpu_temperature_c.filter(|value| {
         m.virtualization.as_deref() == Some("physical")

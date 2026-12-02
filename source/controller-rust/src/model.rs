@@ -68,6 +68,12 @@ pub struct PublicNode {
     pub system: String,
     #[serde(rename = "cpu")]
     pub cpu: Option<f64>,
+    #[serde(
+        rename = "cpuCores",
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "null_default"
+    )]
+    pub cpu_cores: Vec<Option<f64>>,
     #[serde(rename = "cpuTemperatureC", skip_serializing_if = "Option::is_none")]
     pub cpu_temperature_c: Option<f64>,
     #[serde(rename = "cpuSteal", skip_serializing_if = "Option::is_none")]
@@ -112,6 +118,7 @@ impl PublicNode {
 
     pub fn mark_offline(&mut self) {
         self.online = false;
+        self.cpu_cores.clear();
         self.latency_ms = None;
         self.cpu_temperature_c = None;
         self.set_cpu_steal(None);

@@ -65,7 +65,12 @@ function environmentRow(node){
  row.append(el('span','','运行环境'),el('span','environment-value',environmentLabel(node.virtualization)));
  return row;
 }
-function makeCard(node){const article=el('article','server-card'+(node.online?'':' is-offline'));article.dataset.id=node.id;article.setAttribute('aria-labelledby','title-'+node.id);const heading=el('div','card-heading');const flagWrap=el('span','flag-wrap');flagWrap.append(flag(node.code));const identity=el('div','node-identity');const title=el('h2','node-title');title.id='title-'+node.id;title.append(openButton(node,'',node.name));identity.append(title,el('p','node-location',locationLabel(node)));if(node.group||node.pinned)identity.append(el('p','node-group',(node.pinned?'置顶 · ':'')+(node.group||'未分组')));const badges=el('div','node-badges');badges.append(statusBadge(node),el('span','latency-badge'));heading.append(flagWrap,identity,badges);const hardware=el('div','hardware-row');const model=el('span','cpu-model',node.cpuModel);model.title=node.cpuModel;hardware.append(icon('cpu'),model,el('span','core-count',coreCount(node)));const content=el('div','card-metrics');const footer=el('div','card-footer');const up=el('span','uptime');up.append(icon('clock'),document.createTextNode(node.online?'运行 '+node.uptime:(node.pending?'等待首次上报':'最后上报 '+node.lastSeenMinutes+' 分钟前')));const detail=openButton(node,'detail-link','详情');detail.append(icon('arrow'));footer.append(up,detail);article.append(heading,hardware,environmentRow(node),content,footer);patchLatencyBadge(article.querySelector('.latency-badge'),node);admin?.decorateCard(article,node);return article;}
+function systemRow(node){
+ const row=el('p','node-environment node-system');
+ row.append(el('span','','操作系统'),el('span','system-value',node.system||'待上报'));
+ return row;
+}
+function makeCard(node){const article=el('article','server-card'+(node.online?'':' is-offline'));article.dataset.id=node.id;article.setAttribute('aria-labelledby','title-'+node.id);const heading=el('div','card-heading');const flagWrap=el('span','flag-wrap');flagWrap.append(flag(node.code));const identity=el('div','node-identity');const title=el('h2','node-title');title.id='title-'+node.id;title.append(openButton(node,'',node.name));identity.append(title,el('p','node-location',locationLabel(node)));if(node.group||node.pinned)identity.append(el('p','node-group',(node.pinned?'置顶 · ':'')+(node.group||'未分组')));const badges=el('div','node-badges');badges.append(statusBadge(node),el('span','latency-badge'));heading.append(flagWrap,identity,badges);const hardware=el('div','hardware-row');const model=el('span','cpu-model',node.cpuModel);model.title=node.cpuModel;hardware.append(icon('cpu'),model,el('span','core-count',coreCount(node)));const content=el('div','card-metrics');const footer=el('div','card-footer');const up=el('span','uptime');up.append(icon('clock'),document.createTextNode(node.online?'运行 '+node.uptime:(node.pending?'等待首次上报':'最后上报 '+node.lastSeenMinutes+' 分钟前')));const detail=openButton(node,'detail-link','详情');detail.append(icon('arrow'));footer.append(up,detail);article.append(heading,hardware,environmentRow(node),systemRow(node),content,footer);patchLatencyBadge(article.querySelector('.latency-badge'),node);admin?.decorateCard(article,node);return article;}
 function latencyReading(node){return node?.online&&finite(node.latencyMs)&&node.latencyMs>=0?Math.round(node.latencyMs)+' ms':'—';}
 function patchLatencyBadge(badge,node){
  if(!badge)return;
@@ -200,6 +205,7 @@ function patchCard(view,n,record){
  }
  if(view.node===n)return;
  const old=view.node;view.node=n;
+ if(old.system!==n.system)setText(view.system,n.system||'待上报');
  if(old.virtualization!==n.virtualization)setText(view.environment,environmentLabel(n.virtualization));
  if(old.latencyMs!==n.latencyMs)patchLatencyBadge(view.latency,n);
  if(old.uptime!==n.uptime||old.lastSeenMinutes!==n.lastSeenMinutes){
@@ -223,7 +229,7 @@ function syncCards(list){
   if(!v||v.admin!==isAdmin||!sameCard(v.node,n)){
    const card=makeCard(n);
    if(v){if(cursor===v.card)cursor=card;nearViewport.unobserve(v.card);visibleCards.delete(v);v.motion?.cancel();v.card.replaceWith(card);}
-   v={node:n,card,admin:isAdmin,environment:card.querySelector('.environment-value'),latency:card.querySelector('.latency-badge'),uptime:card.querySelector('.uptime').lastChild,ip:card.querySelector('.admin-ip-row code')};cardViews.set(n.id,v);nearViewport.observe(card);
+   v={node:n,card,admin:isAdmin,environment:card.querySelector('.environment-value'),system:card.querySelector('.system-value'),latency:card.querySelector('.latency-badge'),uptime:card.querySelector('.uptime').lastChild,ip:card.querySelector('.admin-ip-row code')};cardViews.set(n.id,v);nearViewport.observe(card);
   }
   if(v.card!==cursor)grid.insertBefore(v.card,cursor);
   cursor=v.card.nextElementSibling;
@@ -269,6 +275,41 @@ function detailUsageRow(className,showPercent=false){
  }
  return {item,update};
 }
+function coreUsageSection(){
+ const section=el('section','detail-cores'),heading=el('div','section-heading'),list=el('ul','core-grid');
+ heading.append(el('h3','','各 vCPU 使用率'));
+ let samples=[],ids=[];
+ const rows=[],pager=createPager(el,renderPage,24,'vCPU 使用率','核');
+ section.hidden=true;
+ section.append(heading,list,pager.root);
+ function renderPage(){
+  const {start,end}=pager.range(ids.length);
+  while(rows.length>end-start)rows.pop().item.remove();
+  for(let index=start;index<end;index++){
+   const slot=index-start,id=ids[index],value=samples[id],label='vCPU '+id;
+   let row=rows[slot];
+   if(!row){
+    const item=el('li','core-item'),head=el('div','core-reading'),name=el('span'),reading=el('strong'),bar=meter(value,label);
+    head.append(name,reading);item.append(head,bar);list.append(item);
+    row={item,name,reading,bar};rows.push(row);
+   }
+   setText(row.name,label);setText(row.reading,value.toFixed(1)+'%');
+   if(row.bar.getAttribute('aria-label')!==label)row.bar.setAttribute('aria-label',label);
+   if(row.bar.value!==value){
+    row.bar.value=value;row.bar.classList.toggle('warning',value>=85);
+    row.bar.setAttribute('aria-valuetext',value.toFixed(1)+'%');
+   }
+  }
+ }
+ return {section,update(node){
+  const next=node.online&&Array.isArray(node.cpuCores)?node.cpuCores:[];
+  if(next.length===samples.length&&next.every((v,i)=>v===samples[i]))return;
+  samples=next;ids=[];
+  samples.forEach((value,id)=>{if(finite(value)&&value>=0&&value<=100)ids.push(id);});
+  section.hidden=ids.length===0;
+  renderPage();
+ }};
+}
 let detailView=null;
 function createDetail(node){
  const root=$('#dialog-content'),heading=el('div','dialog-header'),flagWrap=el('span','flag-wrap');
@@ -286,6 +327,7 @@ function createDetail(node){
  const viewport=el('div','live-chart'),strip=el('div','chart-strip'),graph={chart:viewport,strip};
  viewport.setAttribute('role','img');viewport.append(strip);
  const axis=el('div','chart-axis');axis.append(el('span','','最近 2 分钟'),el('span','','现在'));chart.append(chartHeader,viewport,axis);
+ const perCore=coreUsageSection();
  const stealChart=el('section','detail-chart steal-chart'),stealHeader=el('div','section-heading'),stealValue=el('span');
  stealHeader.append(el('h3','','Steal · 宿主机调度等待'),stealValue);
  const stealViewport=el('div','live-chart'),stealStrip=el('div','chart-strip'),stealGraph={chart:stealViewport,strip:stealStrip};
@@ -299,7 +341,7 @@ function createDetail(node){
  const disks=el('section'),diskHeader=el('div','section-heading'),count=el('span'),list=el('ul','detail-usage-list disk-list'),rows=[];
  diskHeader.append(el('h3','','磁盘'),count);disks.append(diskHeader,list);
  const network=networkUI.detail();
- root.replaceChildren(heading,hardware,chart,stealChart,notice,resources,disks,network.section);
+ root.replaceChildren(heading,hardware,chart,perCore.section,stealChart,notice,resources,disks,network.section);
  const updateAdmin=admin?.decorateDetail(root,node);
  let previous;
  function update(n){
@@ -323,6 +365,7 @@ function createDetail(node){
    graph.motion?.cancel();graph.motion=null;graph.history=null;
    setText(notice,'最后一次上报于 '+n.lastSeenMinutes+' 分钟前。节点离线后暂停显示使用率，避免将过期数据作为当前状态。');
   }
+  perCore.update(n);
   stealChart.hidden=!stealAvailable(n);
   if(!stealChart.hidden){
    const value=n.cpuSteal.toFixed(1)+'%';

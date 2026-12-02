@@ -1,6 +1,6 @@
 use crate::{
     Result, VERSION,
-    wire::{Metrics, NetworkInterface, Volume},
+    wire::{MAX_CPUS, Metrics, NetworkInterface, Volume},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -35,47 +35,96 @@ struct Cpu {
     idle: u64,
     steal: Option<u64>,
 }
-fn parse_cpu(raw: &str) -> Result<Cpu> {
-    let fields: Vec<_> = raw
-        .lines()
-        .next()
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
-    if fields.len() < 5 || fields[0] != "cpu" {
-        return Err("cpu unavailable");
-    }
+fn cpu_ticks(fields: std::str::SplitWhitespace<'_>) -> Result<Cpu> {
     let mut sample = Cpu::default();
-    for (i, f) in fields.iter().enumerate().take(9).skip(1) {
-        let value = f.parse::<u64>().map_err(|_| "cpu invalid")?;
+    let mut count = 0;
+    for (i, field) in fields.take(8).enumerate() {
+        let value = field.parse::<u64>().map_err(|_| "cpu invalid")?;
         sample.total = sample.total.checked_add(value).ok_or("cpu overflow")?;
-        if i == 8 {
+        if i == 7 {
             sample.steal = Some(value);
         }
-        if i == 4 || i == 5 {
+        if i == 3 || i == 4 {
             sample.idle = sample.idle.checked_add(value).ok_or("cpu overflow")?;
         }
+        count += 1;
+    }
+    if count < 4 {
+        return Err("cpu unavailable");
     }
     Ok(sample)
+}
+
+struct CpuSnapshot {
+    total: Cpu,
+    cores: Vec<Option<Cpu>>,
+}
+
+impl CpuSnapshot {
+    fn parse(raw: &str) -> Result<Self> {
+        let mut lines = raw.lines();
+        let mut summary = lines.next().unwrap_or_default().split_whitespace();
+        if summary.next() != Some("cpu") {
+            return Err("cpu unavailable");
+        }
+        let total = cpu_ticks(summary)?;
+        let mut cores = Vec::new();
+        for line in lines.take_while(|line| line.starts_with("cpu")) {
+            let mut fields = line.split_whitespace();
+            let id = fields
+                .next()
+                .and_then(|name| name.strip_prefix("cpu"))
+                .and_then(|id| id.parse::<usize>().ok())
+                .filter(|id| *id < MAX_CPUS);
+            if let Some(id) = id {
+                if cores.len() <= id {
+                    cores.resize(id + 1, None);
+                }
+                cores[id] = cpu_ticks(fields).ok();
+            }
+        }
+        Ok(Self { total, cores })
+    }
+
+    fn core_usage(
+        &self,
+        previous: Option<&Self>,
+        vm: bool,
+        kvm_steal_time: bool,
+    ) -> Vec<Option<f64>> {
+        self.cores
+            .iter()
+            .enumerate()
+            .map(|(id, &now)| {
+                let old = *previous?.cores.get(id)?;
+                cpu_interval(old, now?, vm, kvm_steal_time).0
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+fn parse_cpu(raw: &str) -> Result<Cpu> {
+    CpuSnapshot::parse(raw).map(|s| s.total)
 }
 fn cpu_interval(
     previous: Option<Cpu>,
     now: Cpu,
     vm: bool,
     kvm_steal_time: bool,
-) -> (f64, Option<f64>) {
+) -> (Option<f64>, Option<f64>) {
     let Some(old) = previous else {
-        return (0.0, None);
+        return (None, None);
     };
     let Some(total) = now.total.checked_sub(old.total).filter(|v| *v > 0) else {
-        return (0.0, None);
+        return (None, None);
     };
     let Some(busy) = now
         .idle
         .checked_sub(old.idle)
         .and_then(|idle| total.checked_sub(idle))
     else {
-        return (0.0, None);
+        return (None, None);
     };
     // A zero boot counter is usable when KVM explicitly advertises steal accounting.
     let steal = now
@@ -84,7 +133,7 @@ fn cpu_interval(
         .and_then(|v| v.checked_sub(old.steal?))
         .filter(|delta| *delta <= busy);
     let pct = |ticks: u64| (1000.0 * ticks as f64 / total as f64).round() / 10.0;
-    (pct(busy - steal.unwrap_or(0)), steal.map(pct))
+    (Some(pct(busy - steal.unwrap_or(0))), steal.map(pct))
 }
 fn memory(raw: &str) -> Result<(u64, u64, u64, u64)> {
     let mut values = HashMap::new();
@@ -276,13 +325,12 @@ fn rate(now: u64, old: u64, seconds: f64, same: bool) -> Option<f64> {
     }
 }
 pub struct Collector {
-    previous: Option<Cpu>,
+    previous: Option<CpuSnapshot>,
     network_previous: HashMap<String, NetSample>,
     model: String,
     virtualization: Option<String>,
     kvm_steal_time: bool,
     system: String,
-    cores: usize,
 }
 impl Default for Collector {
     fn default() -> Self {
@@ -293,7 +341,6 @@ impl Collector {
     pub fn new() -> Self {
         let stat = read_text("/proc/stat", 4 * 1024 * 1024).unwrap_or_default();
         let mut model = format!("{} CPU", architecture());
-        let mut system = "Linux".into();
         for line in read_text("/proc/cpuinfo", 8 * 1024 * 1024)
             .unwrap_or_default()
             .lines()
@@ -305,31 +352,17 @@ impl Collector {
                 }
             }
         }
-        for line in read_text("/etc/os-release", 65536)
-            .unwrap_or_default()
-            .lines()
-        {
-            if let Some(v) = line.strip_prefix("PRETTY_NAME=") {
-                system = v.trim_matches(['\'', '"']).into();
-                break;
-            }
-        }
-        let cores = stat
-            .lines()
-            .filter(|x| {
-                x.strip_prefix("cpu")
-                    .is_some_and(|v| v.as_bytes().first().is_some_and(u8::is_ascii_digit))
-            })
-            .count()
-            .clamp(1, 8192);
+        let release = read_text("/etc/os-release", 65536)
+            .or_else(|_| read_text("/usr/lib/os-release", 65536))
+            .unwrap_or_default();
+        let system = os_name(&release);
         Self {
-            previous: parse_cpu(&stat).ok(),
+            previous: CpuSnapshot::parse(&stat).ok(),
             network_previous: HashMap::new(),
             model,
             virtualization: None,
             kvm_steal_time: crate::virtualization::kvm_steal_time(),
             system,
-            cores,
         }
     }
     fn network(&mut self, now: Instant) -> (Vec<NetworkInterface>, bool) {
@@ -396,8 +429,7 @@ impl Collector {
     }
     pub fn sample(&mut self, country: &crate::country::Country) -> Result<Metrics> {
         let previous = self.previous.take();
-        let now = parse_cpu(&read_text("/proc/stat", 4 * 1024 * 1024)?)?;
-        self.previous = Some(now);
+        let now = CpuSnapshot::parse(&read_text("/proc/stat", 4 * 1024 * 1024)?)?;
         let (memory_total, memory_used, swap_total, swap_used) =
             memory(&read_text("/proc/meminfo", 1024 * 1024)?)?;
         let uptime = net_text("/proc/uptime")
@@ -410,12 +442,16 @@ impl Collector {
         let virtualization = self
             .virtualization
             .get_or_insert_with(crate::virtualization::detect);
+        let vm = crate::wire::is_vm(virtualization);
         let (usage, cpu_steal) = cpu_interval(
-            previous,
-            now,
-            crate::wire::is_vm(virtualization),
+            previous.as_ref().map(|p| p.total),
+            now.total,
+            vm,
             self.kvm_steal_time,
         );
+        let cpu_cores = now.core_usage(previous.as_ref(), vm, self.kvm_steal_time);
+        let cores = now.cores.iter().flatten().count().max(1);
+        self.previous = Some(now);
         let cpu_temperature_c = if virtualization == "physical" {
             crate::temperature::read_cpu_temperature(
                 Path::new("/sys/class/hwmon"),
@@ -432,12 +468,13 @@ impl Collector {
             network_available,
             network,
             latency_probe: true,
-            cpu: usage,
+            cpu: usage.unwrap_or(0.0),
+            cpu_cores,
             cpu_steal,
             cpu_model: self.model.clone(),
             virtualization: Some(virtualization.clone()),
             cpu_temperature_c,
-            cores: self.cores,
+            cores,
             arch: architecture().into(),
             system: self.system.clone(),
             memory_total,
@@ -452,6 +489,47 @@ impl Collector {
             version: VERSION.into(),
         })
     }
+}
+fn os_name(release: &str) -> String {
+    let mut pretty = "";
+    let mut name = "";
+    let mut version_id = "";
+    let mut version = "";
+    for (key, value) in release.lines().filter_map(|line| line.split_once('=')) {
+        let value = value.trim().trim_matches(['\'', '"']);
+        match key {
+            "PRETTY_NAME" => pretty = value,
+            "NAME" => name = value,
+            "VERSION_ID" => version_id = value,
+            "VERSION" => version = value,
+            _ => {}
+        }
+    }
+    let label = [pretty, name]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .unwrap_or("Linux");
+    let release_version = if version_id.is_empty() {
+        version
+    } else {
+        version_id
+    };
+    let token = release_version.split_whitespace().next().unwrap_or("");
+    let has_version = !token.is_empty()
+        && label.match_indices(token).any(|(start, _)| {
+            !label[..start].ends_with(char::is_alphanumeric)
+                && !label[start + token.len()..].starts_with(char::is_numeric)
+        });
+    let system = if !release_version.is_empty() && !has_version {
+        format!("{label} {release_version}")
+    } else {
+        label.to_owned()
+    };
+    system
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect()
 }
 fn architecture() -> &'static str {
     match std::env::consts::ARCH {
@@ -476,13 +554,13 @@ mod tests {
         let next = parse_cpu("cpu 120 0 0 470 0 0 0 20").unwrap();
         assert_eq!(
             cpu_interval(Some(base), next, true, false),
-            (20.0, Some(10.0))
+            (Some(20.0), Some(10.0))
         );
         assert_eq!(cpu_interval(Some(base), next, false, false).1, None);
         let idle = parse_cpu("cpu 120 0 0 480 0 0 0 20").unwrap();
         assert_eq!(
             cpu_interval(Some(next), idle, true, false),
-            (0.0, Some(0.0))
+            (Some(0.0), Some(0.0))
         );
         assert_eq!(cpu_interval(Some(next), base, true, false).1, None);
         assert_eq!(cpu_interval(None, next, true, false).1, None);
@@ -498,7 +576,7 @@ mod tests {
         let missing = parse_cpu("cpu 10 0 10 80").unwrap();
         assert_eq!(
             cpu_interval(Some(first), next, true, true),
-            (50.0, Some(0.0))
+            (Some(50.0), Some(0.0))
         );
         assert_eq!(cpu_interval(Some(first), next, true, false).1, None);
         assert_eq!(cpu_interval(Some(first), next, false, true).1, None);
@@ -529,6 +607,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn core_intervals_follow_linux_ids_and_exclude_steal() {
+        let first = CpuSnapshot::parse(
+            "cpu 0 0 0 0
+cpu0 10 0 0 90 0 0 0 0
+cpu2 5 0 0 95 0 0 0 0",
+        )
+        .unwrap();
+        let next = CpuSnapshot::parse(
+            "cpu 0 0 0 0
+cpu2 25 0 0 165 0 0 0 10
+cpu0 10 0 0 190 0 0 0 0
+cpu3 7 0 0 42
+intr 1",
+        )
+        .unwrap();
+        assert_eq!(
+            next.core_usage(Some(&first), true, true),
+            vec![Some(0.0), None, Some(20.0), None]
+        );
+        assert_eq!(next.core_usage(None, true, true), vec![None; 4]);
+        assert_eq!(first.core_usage(Some(&next), true, true), vec![None; 3]);
+    }
+    #[test]
+    fn os_release_handles_missing_or_separate_versions() {
+        assert_eq!(
+            os_name(
+                "NAME=Example Linux
+VERSION_ID=12"
+            ),
+            "Example Linux 12"
+        );
+        assert_eq!(
+            os_name(
+                "PRETTY_NAME='Debian GNU/Linux 13 (trixie)'
+VERSION_ID=13"
+            ),
+            "Debian GNU/Linux 13 (trixie)"
+        );
+        assert_eq!(os_name("PRETTY_NAME=Rolling Linux"), "Rolling Linux");
+        assert_eq!(os_name("NAME=Linux19\nVERSION_ID=9"), "Linux19 9");
+        assert_eq!(
+            os_name("NAME=Example\nVERSION=12 (stable)"),
+            "Example 12 (stable)"
+        );
+    }
     #[test]
     fn memory_available_fallback_and_swap() {
         assert_eq!(

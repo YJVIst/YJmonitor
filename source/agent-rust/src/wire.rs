@@ -1,6 +1,7 @@
 use crate::Result;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+pub const MAX_CPUS: usize = 8192;
 pub const MAX_MESSAGE: usize = 96 * 1024;
 pub const MAX_CHUNK: usize = 16 * 1024;
 pub const WINDOW: usize = 16;
@@ -69,6 +70,9 @@ pub struct Metrics {
     pub network: Vec<NetworkInterface>,
     pub latency_probe: bool,
     pub cpu: f64,
+    /// Index is the Linux logical CPU ID. Missing intervals are null.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cpu_cores: Vec<Option<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_temperature_c: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
