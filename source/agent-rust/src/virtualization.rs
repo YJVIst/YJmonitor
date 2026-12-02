@@ -1,6 +1,41 @@
 use crate::{monitor::read_text, wire::valid_virtualization_id};
 use std::{path::Path, process::Command};
 
+#[cfg(target_arch = "x86_64")]
+pub(super) fn kvm_steal_time() -> bool {
+    kvm_steal_time_from_cpuid(|leaf| raw_cpuid::native_cpuid::cpuid_count(leaf, 0))
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub(super) fn kvm_steal_time() -> bool {
+    false
+}
+
+#[cfg(target_arch = "x86_64")]
+fn kvm_steal_time_from_cpuid(read: impl Fn(u32) -> raw_cpuid::CpuIdResult) -> bool {
+    const HYPERVISOR_PRESENT: u32 = 1 << 31;
+    const KVM_FEATURE_STEAL_TIME: u32 = 1 << 5;
+    if read(1).ecx & HYPERVISOR_PRESENT == 0 {
+        return false;
+    }
+    // KVM can share the CPUID range with another hypervisor interface.
+    for base in (0x4000_0000..0x4001_0000).step_by(0x100) {
+        let signature = read(base);
+        if (signature.ebx, signature.ecx, signature.edx)
+            == (
+                u32::from_le_bytes(*b"KVMK"),
+                u32::from_le_bytes(*b"VMKV"),
+                u32::from_le_bytes(*b"M\0\0\0"),
+            )
+        {
+            // Old KVM returns zero for its maximum leaf, implying base + 1.
+            return (signature.eax == 0 || signature.eax > base)
+                && read(base + 1).eax & KVM_FEATURE_STEAL_TIME != 0;
+        }
+    }
+    false
+}
+
 fn systemd_result(code: Option<i32>, stdout: &[u8]) -> Option<&str> {
     let id = std::str::from_utf8(stdout).ok()?.trim();
     match (code, id) {
@@ -62,6 +97,40 @@ fn guest_from_hardware(vendor: &str, product: &str, cpu: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn steal_capability_requires_the_kvm_feature_leaf() {
+        use raw_cpuid::CpuIdResult;
+
+        let query = |hypervisor, base, max, vendor, flags| {
+            kvm_steal_time_from_cpuid(|leaf| {
+                let mut r = CpuIdResult {
+                    eax: 0,
+                    ebx: 0,
+                    ecx: 0,
+                    edx: 0,
+                };
+                if leaf == 1 && hypervisor {
+                    r.ecx = 1 << 31;
+                } else if leaf == base {
+                    (r.eax, r.ebx, r.ecx, r.edx) = (max, vendor, 0x564b4d56, 0x4d);
+                } else if leaf == base + 1 {
+                    r.eax = flags;
+                }
+                r
+            })
+        };
+        let base = 0x4000_0000;
+        let kvm = 0x4b4d564b;
+        assert!(query(true, base, base + 1, kvm, 0x0100_007b));
+        assert!(query(true, base + 0x100, base + 0x101, kvm, 1 << 5));
+        assert!(query(true, base, 0, kvm, 1 << 5));
+        assert!(!query(false, base, base + 1, kvm, 1 << 5));
+        assert!(!query(true, base, base + 1, 0, 1 << 5));
+        assert!(!query(true, base, base, kvm, 1 << 5));
+        assert!(!query(true, base, base + 1, kvm, 1 << 4));
+    }
 
     #[test]
     fn distinguishes_physical_from_failed_detection() {

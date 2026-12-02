@@ -58,7 +58,12 @@ fn parse_cpu(raw: &str) -> Result<Cpu> {
     }
     Ok(sample)
 }
-fn cpu_interval(previous: Option<Cpu>, now: Cpu, vm: bool) -> (f64, Option<f64>) {
+fn cpu_interval(
+    previous: Option<Cpu>,
+    now: Cpu,
+    vm: bool,
+    kvm_steal_time: bool,
+) -> (f64, Option<f64>) {
     let Some(old) = previous else {
         return (0.0, None);
     };
@@ -72,11 +77,10 @@ fn cpu_interval(previous: Option<Cpu>, now: Cpu, vm: bool) -> (f64, Option<f64>)
     else {
         return (0.0, None);
     };
-    // Some hypervisors export a permanent zero. A positive boot counter confirms accounting,
-    // even when the current interval has no steal.
+    // A zero boot counter is usable when KVM explicitly advertises steal accounting.
     let steal = now
         .steal
-        .filter(|v| vm && *v > 0)
+        .filter(|v| vm && (kvm_steal_time || *v > 0))
         .and_then(|v| v.checked_sub(old.steal?))
         .filter(|delta| *delta <= busy);
     let pct = |ticks: u64| (1000.0 * ticks as f64 / total as f64).round() / 10.0;
@@ -276,6 +280,7 @@ pub struct Collector {
     network_previous: HashMap<String, NetSample>,
     model: String,
     virtualization: Option<String>,
+    kvm_steal_time: bool,
     system: String,
     cores: usize,
 }
@@ -322,6 +327,7 @@ impl Collector {
             network_previous: HashMap::new(),
             model,
             virtualization: None,
+            kvm_steal_time: crate::virtualization::kvm_steal_time(),
             system,
             cores,
         }
@@ -389,8 +395,9 @@ impl Collector {
         (out, true)
     }
     pub fn sample(&mut self, country: &crate::country::Country) -> Result<Metrics> {
+        let previous = self.previous.take();
         let now = parse_cpu(&read_text("/proc/stat", 4 * 1024 * 1024)?)?;
-        let previous = self.previous.replace(now);
+        self.previous = Some(now);
         let (memory_total, memory_used, swap_total, swap_used) =
             memory(&read_text("/proc/meminfo", 1024 * 1024)?)?;
         let uptime = net_text("/proc/uptime")
@@ -403,7 +410,12 @@ impl Collector {
         let virtualization = self
             .virtualization
             .get_or_insert_with(crate::virtualization::detect);
-        let (usage, cpu_steal) = cpu_interval(previous, now, crate::wire::is_vm(virtualization));
+        let (usage, cpu_steal) = cpu_interval(
+            previous,
+            now,
+            crate::wire::is_vm(virtualization),
+            self.kvm_steal_time,
+        );
         let cpu_temperature_c = if virtualization == "physical" {
             crate::temperature::read_cpu_temperature(
                 Path::new("/sys/class/hwmon"),
@@ -462,17 +474,61 @@ mod tests {
     fn steal_is_guest_wait_not_active_cpu() {
         let base = parse_cpu("cpu 100 0 0 400 0 0 0 10").unwrap();
         let next = parse_cpu("cpu 120 0 0 470 0 0 0 20").unwrap();
-        assert_eq!(cpu_interval(Some(base), next, true), (20.0, Some(10.0)));
-        assert_eq!(cpu_interval(Some(base), next, false).1, None);
+        assert_eq!(
+            cpu_interval(Some(base), next, true, false),
+            (20.0, Some(10.0))
+        );
+        assert_eq!(cpu_interval(Some(base), next, false, false).1, None);
         let idle = parse_cpu("cpu 120 0 0 480 0 0 0 20").unwrap();
-        assert_eq!(cpu_interval(Some(next), idle, true), (0.0, Some(0.0)));
-        assert_eq!(cpu_interval(Some(next), base, true).1, None);
-        assert_eq!(cpu_interval(None, next, true).1, None);
+        assert_eq!(
+            cpu_interval(Some(next), idle, true, false),
+            (0.0, Some(0.0))
+        );
+        assert_eq!(cpu_interval(Some(next), base, true, false).1, None);
+        assert_eq!(cpu_interval(None, next, true, false).1, None);
         let legacy = parse_cpu("cpu 120 0 0 481").unwrap();
-        assert_eq!(cpu_interval(Some(base), legacy, true).1, None);
+        assert_eq!(cpu_interval(Some(base), legacy, true, false).1, None);
         let unsupported = parse_cpu("cpu 120 0 0 481 0 0 0 0").unwrap();
-        assert_eq!(cpu_interval(Some(legacy), unsupported, true).1, None);
+        assert_eq!(cpu_interval(Some(legacy), unsupported, true, false).1, None);
     }
+    #[test]
+    fn zero_boot_counter_needs_two_valid_samples_and_advertised_support() {
+        let first = parse_cpu("cpu 10 0 10 80 0 0 0 0").unwrap();
+        let next = parse_cpu("cpu 20 0 10 90 0 0 0 0").unwrap();
+        let missing = parse_cpu("cpu 10 0 10 80").unwrap();
+        assert_eq!(
+            cpu_interval(Some(first), next, true, true),
+            (50.0, Some(0.0))
+        );
+        assert_eq!(cpu_interval(Some(first), next, true, false).1, None);
+        assert_eq!(cpu_interval(Some(first), next, false, true).1, None);
+        assert_eq!(cpu_interval(None, next, true, true).1, None);
+        assert_eq!(cpu_interval(Some(missing), next, true, true).1, None);
+        assert_eq!(cpu_interval(Some(first), first, true, true).1, None);
+        assert_eq!(cpu_interval(Some(next), first, true, true).1, None);
+        let reset = Cpu {
+            steal: Some(1),
+            ..first
+        };
+        assert_eq!(cpu_interval(Some(reset), next, true, true).1, None);
+    }
+    #[test]
+    fn cloud_guests_use_kernel_steal_but_containers_ignore_host_counters() {
+        let first = parse_cpu("cpu 20 0 10 70 0 0 0 0").unwrap();
+        let zero = parse_cpu("cpu 25 0 15 160 0 0 0 0").unwrap();
+        let waited = parse_cpu("cpu 25 0 15 150 0 0 0 10").unwrap();
+        for kind in ["amazon", "microsoft", "google", "xen"] {
+            let vm = crate::wire::is_vm(kind);
+            assert_eq!(cpu_interval(Some(first), waited, vm, false).1, Some(10.0));
+            assert_eq!(cpu_interval(Some(first), zero, vm, false).1, None);
+        }
+        for kind in ["lxc", "lxc-libvirt", "docker", "physical"] {
+            let vm = crate::wire::is_vm(kind);
+            assert_eq!(cpu_interval(Some(first), waited, vm, true).1, None);
+            assert_eq!(cpu_interval(Some(first), zero, vm, true).1, None);
+        }
+    }
+
     #[test]
     fn memory_available_fallback_and_swap() {
         assert_eq!(
