@@ -1,6 +1,6 @@
 [package]
 name = "vistart-probe-controller"
-version = "0.11.15"
+version = "0.11.16"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"
