@@ -44,6 +44,10 @@ fn run_main() -> Result<()> {
     };
     let config = Config::load(&path)?;
     let tls = connection::tls_config()?;
+    let control_tls = match std::env::var_os("YJ_AGENT_MTLS_IDENTITY") {
+        Some(dir) => connection::control_tls(std::path::Path::new(&dir))?,
+        None => tls.clone(),
+    };
     tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(2).thread_stack_size(512*1024)
         .build().map_err(|_|"runtime unavailable")?.block_on(async move{
         let stop=CancellationToken::new();let shutdown=stop.clone();
@@ -74,7 +78,7 @@ fn run_main() -> Result<()> {
         loop{
             generation+=1;
             let started=Instant::now();
-            tokio::select!{_=stop.cancelled()=>break,_=connection::connect(&config,&health_tx,generation,tls.clone(),metrics_rx.clone(),stop.clone())=>{}}
+            tokio::select!{_=stop.cancelled()=>break,_=connection::connect(&config,&health_tx,generation,control_tls.clone(),metrics_rx.clone(),stop.clone())=>{}}
             if stop.is_cancelled(){break;}
             if started.elapsed()>Duration::from_secs(60){delay=Duration::from_secs(1);}
             let mut random=[0u8;2];

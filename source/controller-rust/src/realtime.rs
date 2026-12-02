@@ -122,6 +122,7 @@ struct TunnelSlot {
     stop: CancellationToken,
 }
 pub struct AgentLink {
+    pub certificate_verified: bool,
     pub stop: CancellationToken,
     pub output: Output,
     tunnels: Mutex<HashMap<String, TunnelSlot>>,
@@ -480,6 +481,11 @@ pub async fn agent_handler(
         Ok(v) => v,
         Err(e) => return e.into_response(),
     };
+    let Some(certificate_verified) =
+        crate::agent_mtls::authorize(app.0.agent_mtls.as_ref(), &id, &c.headers)
+    else {
+        return ApiError::new(403, "node client certificate required or invalid").into_response();
+    };
     let ws = match upgrade {
         Ok(v) => v,
         Err(_) => return ApiError::new(400, "WebSocket upgrade required").into_response(),
@@ -492,7 +498,8 @@ pub async fn agent_handler(
     }
     let failed_app = app.clone();
     let failed_id = id.clone();
-    ws.read_buffer_size(16 * 1024)
+    let mut response = ws
+        .read_buffer_size(16 * 1024)
         .write_buffer_size(0)
         .max_write_buffer_size(MAX_MESSAGE * 2)
         .max_message_size(MAX_MESSAGE)
@@ -500,15 +507,30 @@ pub async fn agent_handler(
         .on_failed_upgrade(move |_| {
             failed_app.lock().agent_reserved.remove(&failed_id);
         })
-        .on_upgrade(move |socket| agent_loop(app, id, digest, c.ip, socket))
+        .on_upgrade(move |socket| agent_loop(app, id, digest, c.ip, socket, certificate_verified));
+    if certificate_verified {
+        response.headers_mut().insert(
+            "x-yj-mtls",
+            axum::http::HeaderValue::from_static("verified"),
+        );
+    }
+    response
 }
-async fn agent_loop(app: App, id: String, digest: String, peer_ip: String, ws: WebSocket) {
+async fn agent_loop(
+    app: App,
+    id: String,
+    digest: String,
+    peer_ip: String,
+    ws: WebSocket,
+    certificate_verified: bool,
+) {
     let (mut writer, mut reader) = ws.split();
     let (out, mut rx) = vistart_probe_agent::transport_queue::channel::<WS>(
         vistart_probe_agent::wire::MAX_TUNNELS * WINDOW + 16,
         32,
     );
     let link = Arc::new(AgentLink {
+        certificate_verified,
         stop: app.0.stop.child_token(),
         output: out,
         tunnels: Mutex::new(HashMap::new()),
@@ -656,6 +678,7 @@ mod cancellation_tests {
     async fn cancelled_handshake_releases_slot_and_closes_remote() {
         let (output, mut rx) = vistart_probe_agent::transport_queue::channel(4, 4);
         let link = Arc::new(AgentLink {
+            certificate_verified: false,
             stop: CancellationToken::new(),
             output,
             tunnels: Mutex::new(HashMap::new()),

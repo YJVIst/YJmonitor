@@ -1,0 +1,91 @@
+# Agent 的双向 TLS
+
+WSS 继续校验主控域名、服务端证书和节点令牌。启用客户端证书后，TLS 入口还会验证 Agent 的证书与私钥持有证明；主控将该张叶证书的 SHA-256 与节点 ID 匹配。直连使用 Nginx，经 Cloudflare 橙云时使用边缘 mTLS。两种模式均需信任终止 TLS 的入口。
+
+## 为一台节点准备身份证书
+
+在被控机用 root 创建独立的密钥和 CSR，示例中的 NODE_ID 替换成管理后台的真实节点 ID。每台节点单独生成。私钥留在这台机器。
+
+~~~sh
+install -d -m 0700 /etc/YJ-agent-mtls
+cd /etc/YJ-agent-mtls
+umask 077
+test ! -e client.key && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+  -keyout client.key -out client.csr -subj "/CN=NODE_ID"
+~~~
+
+将 CSR 交给入口信任的 CA 签发，证书用途为 TLS 客户端认证（clientAuth）。将返回的叶证书和所需中间证书按此顺序放入 client.pem。直连可使用独立的私有客户端 CA；该 CA 的签名密钥留在签发端。Cloudflare 模式可在该域的客户端证书管理中使用节点生成的 CSR 签发。将公开的叶证书副本交给主控管理员绑定。
+
+为 Agent 服务配置 systemd drop-in。已有节点在代理和主控准备好后再重启。systemd 247 以前可改为仅允许服务账户读取的身份目录，并将环境变量设为该绝对路径。
+
+~~~ini
+[Service]
+LoadCredential=client.pem:/etc/YJ-agent-mtls/client.pem
+LoadCredential=client.key:/etc/YJ-agent-mtls/client.key
+Environment=YJ_AGENT_MTLS_IDENTITY=%d
+~~~
+
+身份目录只用于控制通道。指定身份的 Agent 遇到文件错误、密钥不匹配或主控未确认绑定时，不能进入正常上报；外部地区查询始终使用独立的 TLS 配置。
+
+## 主控策略
+
+在主控机使用当前安装目录中的 ops/agent-mtls.py。以下示例使用 root 私有目录。init 只执行一次。节点可在管理后台先创建，再登记其证书。bind 可在维护窗口内先登记第一台，并将其余旧节点留在兼容模式。
+
+~~~sh
+install -d -m 0700 /etc/YJ/agent-mtls
+POLICY=/etc/YJ/agent-mtls/policy.json
+python3 ops/agent-mtls.py "$POLICY" init nginx
+python3 ops/agent-mtls.py "$POLICY" bind NODE_ID /path/to/node-leaf.pem
+~~~
+
+Cloudflare 部署将 init 的入口参数改为 cloudflare。为主控服务添加 drop-in，再执行 systemctl daemon-reload 和主控服务重启。主控启动时载入整份策略；指定策略无法读取或校验失败时启动会失败。后续修改绑定也需要重启主控，已有连接将在重连时重新验证。变更前备份策略；它含有代理与主控之间的秘密，应与入口配置、节点绑定一起保留在私有备份中。
+
+~~~ini
+[Service]
+LoadCredential=agent-mtls.json:/etc/YJ/agent-mtls/policy.json
+Environment=YJ_AGENT_MTLS_POLICY=%d/agent-mtls.json
+~~~
+
+## Nginx 直接终止 Agent TLS
+
+在 HTTPS server 内设置 ssl_client_certificate 指向受信客户端 CA 的公开 PEM 文件，设置 ssl_verify_client optional。这样同一站点仍支持普通浏览器和迁移中的旧 Agent。需要避免浏览器证书选择提示时可使用专属 Agent 域名，并为 Agent 配置与证书匹配的 WSS 地址。
+
+在处理 /api/agent 的精确 location 内 include 以下命令生成的私有文件。它覆盖客户端提交的同名头，只转发由 Nginx 当前 TLS 会话产生的验证结果和叶证书。勿使用 optional_no_ca。签发带中间 CA 的证书时按链长设置 ssl_verify_depth。
+
+~~~sh
+python3 ops/agent-mtls.py "$POLICY" nginx-headers /etc/YJ/agent-mtls/headers.conf
+~~~
+
+已有独立 Agent location 的模板可直接在该 location 内 include。通过 YJ https 生成的站点会保留 /etc/YJ/agent-mtls/实际域名/server-*.conf 入口，可在其中加入以下配置，端口按该实例实际监听地址填写。用 nginx -t 核对后 reload。
+
+~~~nginx
+ssl_client_certificate /etc/YJ/agent-mtls/client-ca.pem;
+ssl_verify_client optional;
+location = /api/agent {
+    proxy_pass http://127.0.0.1:19281;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    include /etc/YJ/agent-mtls/headers.conf;
+    proxy_read_timeout 185s;
+    proxy_buffering off;
+}
+~~~
+
+## Cloudflare 终止 Agent TLS
+
+在 Agent 域名启用 Cloudflare 客户端证书校验，并选择 Full (strict) 回源。将仓库 ops/templates/agent-mtls-worker.mjs 作为该域 /api/agent 的 Worker Route，设置 AGENT_HOST 为无端口的 Agent 域名，YJ_PROXY_SECRET 为策略中 proxy_secret 的同值 Worker Secret。通过私有通道写入 Secret，避免进入源代码、历史、日志或公开响应；源站也不要记录包含认证头的请求。Worker 使用 Cloudflare 当前 TLS 会话的证书校验、撤销状态和 SHA-256；它先移除来访请求的认证头，只在验证通过后设置给源站。回源 Nginx 原样传递这些头，不添加直连模式的 headers.conf。主控后端保持回环监听。保留正常源站 WebSocket Upgrade 配置。
+
+迁移时仅对已绑定节点强制 mTLS。待所有节点完成后，可再在 Cloudflare 为 Agent 路径启用“无有效客户端证书则拦截”的规则。单独启用 Cloudflare 的回源客户端证书不能验证各 Agent。
+
+## 轮换、吊销和验收
+
+- 在已认证的 /api/admin/nodes 中，agentClientCertVerified 为 true 表示当前实际在线连接通过了证书验证。离线时为 false。公共看板不返回该字段。
+- 轮换时用 bind NODE_ID old.pem new.pem 同时允许两张叶证书，重启主控。节点换用新证书并重启 Agent、核对心跳后，再 bind NODE_ID new.pem 并重启主控。即使续期沿用原私钥，也要更新叶证书指纹。
+- 紧急吊销使用 revoke NODE_ID 并重启主控，该节点会保留拒绝记录；同时按签发 CA 流程撤销证书。签发新证书后可重新绑定。
+- 全部完成后使用 require-all 并重启主控；此后新装节点也需要先绑定证书和安装 Agent 身份。策略和认证材料应在恢复备份、重装和迁移主控时一并配置。已绑定的节点从启用时起就拒绝纯令牌接入。
+- 对希望维持证书保护的节点，回退应使用另一个同样支持该功能的版本。回退到旧主控会失去服务端的证书绑定检查；带身份配置的新版 Agent 会拒绝这种连接。
+
+[Cloudflare 客户端证书](https://developers.cloudflare.com/ssl/client-certificates/) · [Nginx 客户端证书校验](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_verify_client)

@@ -104,6 +104,19 @@ async fn tunnel(
     let _ = send(&out, Message::new("ssh_close", id)).await;
 }
 pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    build_tls(None)
+}
+
+pub fn control_tls(identity: &std::path::Path) -> Result<Arc<rustls::ClientConfig>> {
+    if !identity.is_absolute() {
+        return Err("client certificate directory must be absolute");
+    }
+    build_tls(Some(identity))
+}
+
+fn build_tls(identity: Option<&std::path::Path>) -> Result<Arc<rustls::ClientConfig>> {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+    use std::os::unix::fs::PermissionsExt;
     let native = rustls_native_certs::load_native_certs();
     let mut roots = rustls::RootCertStore::empty();
     for cert in native.certs {
@@ -118,8 +131,29 @@ pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|_| "TLS configuration invalid")?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+        .with_root_certificates(roots);
+    let config = if let Some(dir) = identity {
+        let key_path = dir.join("client.key");
+        let key_file =
+            std::fs::File::open(key_path).map_err(|_| "client private key unavailable")?;
+        let info = key_file
+            .metadata()
+            .map_err(|_| "client private key unavailable")?;
+        if !info.is_file() || info.permissions().mode() & 0o037 != 0 || info.len() > 32768 {
+            return Err("invalid client private key permissions or size");
+        }
+        let key = PrivateKeyDer::from_pem_reader(&mut std::io::BufReader::new(key_file))
+            .map_err(|_| "invalid client private key")?;
+        let chain = CertificateDer::pem_file_iter(dir.join("client.pem"))
+            .map_err(|_| "client certificate unavailable")?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| "invalid client certificate")?;
+        config
+            .with_client_auth_cert(chain, key)
+            .map_err(|_| "client certificate and key do not match")?
+    } else {
+        config.with_no_client_auth()
+    };
     Ok(Arc::new(config))
 }
 pub async fn connect(
@@ -145,6 +179,12 @@ pub async fn connect(
         "X-Probe-Node",
         HeaderValue::from_str(&config.node_id).map_err(|_| "node identifier invalid")?,
     );
+    let client_cert = tls.client_auth_cert_resolver.has_certs();
+    if client_cert {
+        request
+            .headers_mut()
+            .insert("x-yj-require-mtls", HeaderValue::from_static("1"));
+    }
     let ws_config = WebSocketConfig::default()
         .read_buffer_size(16 * 1024)
         .write_buffer_size(0)
@@ -152,13 +192,22 @@ pub async fn connect(
         .max_message_size(Some(MAX_MESSAGE))
         .max_frame_size(Some(MAX_MESSAGE));
     // The connector verifies the peer certificate and the configured hostname. No insecure TLS switch.
-    let (ws, _) = timeout(
+    let (ws, response) = timeout(
         Duration::from_secs(10),
         connect_async_tls_with_config(request, Some(ws_config), true, Some(Connector::Rustls(tls))),
     )
     .await
     .map_err(|_| "control connection timed out")?
     .map_err(|_| "control connection unavailable")?;
+    if client_cert
+        && response
+            .headers()
+            .get("x-yj-mtls")
+            .and_then(|v| v.to_str().ok())
+            != Some("verified")
+    {
+        return Err("controller did not confirm the bound client certificate");
+    }
     let (mut writer, mut reader) = ws.split();
     let (out, mut outgoing) =
         crate::transport_queue::channel::<WsMessage>(crate::wire::MAX_TUNNELS * WINDOW + 16, 32);
@@ -179,7 +228,11 @@ pub async fn connect(
     let mut window = last;
     let (mut frames, mut traffic) = (0usize, 0usize);
     metrics.borrow_and_update();
-    eprintln!("WSS control channel connected");
+    if client_cert {
+        eprintln!("WSS control channel connected with verified client certificate");
+    } else {
+        eprintln!("WSS control channel connected");
+    }
     loop {
         tokio::select! {
             _=stop.cancelled()=>return Ok(()),

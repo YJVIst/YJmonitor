@@ -84,6 +84,11 @@ pub fn list(i: &Inner) -> Vec<Value> {
         .iter()
         .map(|n| {
             let mut v = nodes::admin_node(n);
+            v["agentClientCertVerified"] = json!(
+                i.agents
+                    .get(&n.public.id)
+                    .is_some_and(|link| link.certificate_verified)
+            );
             if n.ip.parse::<std::net::IpAddr>().is_err() {
                 v["resolvedIPs"] =
                     json!(i.ssh_dns.get(&n.ip).map(Vec::as_slice).unwrap_or_default());

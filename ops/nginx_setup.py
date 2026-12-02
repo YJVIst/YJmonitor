@@ -570,6 +570,8 @@ def render(domain, port, tls, has_ipv6):
     keepalive_timeout 30s;
     real_ip_header CF-Connecting-IP;
 """
+    # Keep optional Agent certificate settings through HTTPS reconfiguration.
+    text += '    include ' + str(safe_nginx_path(CONF.parent / 'agent-mtls' / domain)) + '/server-*.conf;\n'
     text += ''.join('    set_real_ip_from ' + item + ';\n' for item in CF_RANGES)
     text += challenge + """    location = /_internal/health { return 404; }
     location ^~ /assets/ {

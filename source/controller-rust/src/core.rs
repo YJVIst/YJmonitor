@@ -362,6 +362,7 @@ pub struct Ticket {
 #[derive(Clone)]
 pub struct App(pub Arc<Shared>);
 pub struct Shared {
+    pub agent_mtls: Option<crate::agent_mtls::Policy>,
     pub dir: PathBuf,
     pub origin: String,
     pub php_gateway: bool,
@@ -526,6 +527,7 @@ impl App {
             delivery: None,
         };
         let app = Self(Arc::new(Shared {
+            agent_mtls: crate::agent_mtls::Policy::configured()?,
             dir,
             origin,
             php_gateway,
