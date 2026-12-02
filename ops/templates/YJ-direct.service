@@ -3,11 +3,12 @@ Description=Yuji Probe Rust controller
 After=network-online.target
 Wants=network-online.target
 [Service]
-Type=simple
+Type=exec
 User=__USER__
 Group=__USER__
 WorkingDirectory=__ROOT__
-ExecStart=__ROOT__/bin/probe-linux-__ARCH__ -state __DATA__/control -listen __LISTEN__ -origin __ORIGIN__ -web
+ExecStartPre=+/bin/sh -ec 'if ! /usr/bin/cmp -s __ROOT__/bin/probe-linux-__ARCH__ __ROOT__/bin/wren; then /usr/bin/install -m 0755 __ROOT__/bin/probe-linux-__ARCH__ __ROOT__/bin/wren.next && /usr/bin/mv -fT __ROOT__/bin/wren.next __ROOT__/bin/wren; fi'
+ExecStart=__ROOT__/bin/wren -state __DATA__/control -listen __LISTEN__ -origin __ORIGIN__ -web
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10

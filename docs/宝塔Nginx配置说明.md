@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 网站 → 目标站点 → 配置文件 | `/www/server/panel/vhost/nginx/probe.example.com.conf` | 域名、证书、ACME 验证、站点参数，以及指向伪静态文件的 `include` |
 | 网站 → 目标站点 → 伪静态 | `/www/server/panel/vhost/rewrite/probe.example.com.conf` | 敏感路径限制、WebSocket 和普通请求的 `location` 代理规则 |
-| Rust systemd 服务 | `/etc/systemd/system/YJ.service` | `-listen 127.0.0.1:19282 -origin https://probe.example.com -web` |
+| Rust systemd 服务 | `/etc/systemd/system/wren.service` | `-listen 127.0.0.1:19282 -origin https://probe.example.com -web` |
 
 文件名、界面名称以实际宝塔站点为准；核对主配置中的 `include` 路径，不要修改其他站点。
 
@@ -160,7 +160,7 @@ location / {
 `reload` 重新加载配置；通常无需停止 Nginx 或重启 Rust。需要确认文件是否被加载时，在服务器本地查看 `/www/server/nginx/sbin/nginx -T` 输出中的配置文件路径和对应 `include`。不要只检查另一个未运行的系统 Nginx。
 
 ~~~sh
-systemctl status YJ --no-pager
+systemctl status wren --no-pager
 ss -ltnp 'sport = :19282'
 curl -I https://probe.example.com/
 curl -i https://probe.example.com/_internal/health

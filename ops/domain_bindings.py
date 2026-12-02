@@ -54,7 +54,7 @@ def prepare_ca():
 
 def controller_config(tx, agent):
     dest=direct_dir()
-    directory=nx.SYSTEMD / (nx.NAME+'.service.d')
+    directory=nx.SYSTEMD / (nx.PANEL_SERVICE+'.service.d')
     nx.directory(directory,0o755)
     unit='[Service]\nEnvironment=YJ_AGENT_DOMAIN='+nx.domain_name(agent)+'\n'
     for name, source in [('direct-policy.json','policy.json'),('direct-ca.key','ca.key'),
@@ -130,7 +130,7 @@ def enable(user=None, worker=None):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid!=account.pw_uid or info.st_mode&0o077:
         raise ValueError('域名绑定目录权限不正确')
     unit=nx.NAME+'-domains'
-    directory=nx.SYSTEMD/(nx.NAME+'.service.d')
+    directory=nx.SYSTEMD/(nx.PANEL_SERVICE+'.service.d')
     nx.directory(directory,0o755)
     nx.write(directory/'40-domain-queue.conf',f'[Service]\nEnvironment=YJ_DOMAIN_QUEUE={queue}\nReadWritePaths={queue}\n',0o644)
     nx.write(nx.SYSTEMD/(unit+'.path'),f'[Unit]\nDescription=YJ domain binding requests\n[Path]\nPathExists={queue}/request.json\n[Install]\nWantedBy=multi-user.target\n',0o644)
@@ -193,6 +193,6 @@ def disable():
     if (nx.SYSTEMD/(unit+'.path')).exists():
         nx.run(['systemctl','disable','--now',unit+'.path'])
     for path in [nx.SYSTEMD/(unit+'.path'),nx.SYSTEMD/(unit+'.service'),
-                 nx.SYSTEMD/(nx.NAME+'.service.d')/'40-domain-queue.conf',
-                 nx.SYSTEMD/(nx.NAME+'.service.d')/'95-direct-domains.conf']:
+                 nx.SYSTEMD/(nx.PANEL_SERVICE+'.service.d')/'40-domain-queue.conf',
+                 nx.SYSTEMD/(nx.PANEL_SERVICE+'.service.d')/'95-direct-domains.conf']:
         path.unlink(missing_ok=True)

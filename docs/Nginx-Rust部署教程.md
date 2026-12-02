@@ -69,7 +69,7 @@ python3 /opt/YJ/ops/prepare-service.py
 
 查看 `uname -m`：x86_64 使用 amd64；aarch64 使用 arm64。
 
-创建 `/etc/systemd/system/YJ.service`。下面以 amd64 为例，替换域名；ARM 服务器把程序名改为 `probe-linux-arm64`：
+创建 `/etc/systemd/system/wren.service`。下面以 amd64 为例，替换域名；ARM 服务器把程序名改为 `probe-linux-arm64`：
 
 ```ini
 [Unit]
@@ -78,11 +78,12 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+Type=exec
 User=YJ
 Group=YJ
 WorkingDirectory=/opt/YJ
-ExecStart=/opt/YJ/bin/probe-linux-amd64 -state /var/lib/YJ/control -listen 127.0.0.1:19282 -origin https://probe.example.com -web
+ExecStartPre=+/bin/sh -ec 'if ! /usr/bin/cmp -s /opt/YJ/bin/probe-linux-amd64 /opt/YJ/bin/wren; then /usr/bin/install -m 0755 /opt/YJ/bin/probe-linux-amd64 /opt/YJ/bin/wren.next && /usr/bin/mv -fT /opt/YJ/bin/wren.next /opt/YJ/bin/wren; fi'
+ExecStart=/opt/YJ/bin/wren -state /var/lib/YJ/control -listen 127.0.0.1:19282 -origin https://probe.example.com -web
 Restart=always
 RestartSec=3
 TimeoutStopSec=10
@@ -110,8 +111,8 @@ WantedBy=multi-user.target
 
 ```sh
 systemctl daemon-reload
-systemctl enable --now YJ
-systemctl status YJ --no-pager
+systemctl enable --now wren
+systemctl status wren --no-pager
 ```
 
 首次启动会生成私有安装链接；还没有创建任何管理员。程序不会在日志中输出密码或安装密钥。
@@ -184,7 +185,7 @@ cat /var/lib/YJ/control/setup-link.txt
 install -d -m 700 /etc/YJ
 python3 /opt/YJ/ops/manage.py configure https://probe.example.com 19282
 python3 /opt/YJ/ops/install-command.py
-sudo YJ
+sudo wren
 ```
 
 版本管理只检查本仓库 `v*` 的正式发行版。管理员确认更新后，独立 root 更新服务下载并校验签名，保存上一版与私有状态，更新、重启并做健康检查；失败自动恢复，也可手动回退。不是发现新版后无人值守自动升级。

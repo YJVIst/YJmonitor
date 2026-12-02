@@ -9,6 +9,7 @@ exec 9>/run/YJnode.lock
 flock -x 9
 python3 - "$probe_ssh_user" <<'PY'
 import os,sys,json,pwd,pathlib,tempfile,stat,subprocess,time,hashlib,shutil,re,fcntl
+# __WREN_UNITS__
 # __DIRECT_IDENTITY__
 user=pwd.getpwnam(sys.argv[1])
 base='vistart-probe-agent'
@@ -47,7 +48,7 @@ else:
             if occupied(name):raise RuntimeError('instance path is already in use')
 install=pathlib.Path('/opt')/name
 state=pathlib.Path('/var/lib')/name
-unit=pathlib.Path('/etc/systemd/system')/(name+'.service')
+unit=pathlib.Path('/etc/systemd/system')/(node_unit_name(name)+'.service')
 sudo=pathlib.Path('/etc/sudoers.d')/('vistart-probe-recovery' if name==base else name+'-recovery')
 account='vistart-probe' if name==base else 'yjagent-'+name[-16:]
 created_account=False
@@ -122,12 +123,19 @@ def putkeys(entry,raw):
         except FileNotFoundError:pass
 managed=[install/'agent',install/'agent.manifest',install/'management.json',state/'config.json',unit,sudo]
 identity_unit=unit.parent/(unit.name+'.d')/'95-direct-identity.conf'
-menu=pathlib.Path('/usr/local/bin/YJnode')
+menu=pathlib.Path('/usr/local/bin/wren-node')
 checkdir(menu.parent)
 menu.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
-for path in [*managed,identity_unit,menu]:capture(path)
+capture(menu)
 if files[menu] and b'# YJmonitor managed node menu' not in files[menu][0].splitlines()[:3]:
-    raise RuntimeError('YJnode command already exists and is not managed by YJmonitor')
+    raise RuntimeError('wren-node command already exists and is not managed by YJmonitor')
+old_menu=menu.with_name('YJnode')
+if old_menu.is_file() and not old_menu.is_symlink():
+    old_stat=old_menu.stat()
+    if old_stat.st_uid==0 and not old_stat.st_mode&0o022 and old_stat.st_size<131072 and old_menu.read_bytes().startswith(b'#!/usr/bin/python3 -I\n# YJmonitor managed node menu\n'):
+        capture(old_menu)
+migrate_node(name)
+for path in [*managed,install/'wren-agent',identity_unit]:capture(path)
 oldmeta=json.loads(files[install/'management.json'][0]) if files[install/'management.json'] else None
 keys={}
 keys[user.pw_dir]=keyfile(user.pw_dir,user.pw_uid,user.pw_gid)
@@ -166,16 +174,18 @@ try:
     atomic(install/'agent.manifest',pathlib.Path('agent.manifest').read_bytes())
     atomic(install/'management.json',json.dumps(meta).encode())
     atomic(state/'config.json',json.dumps(config).encode(),agent.pw_uid,agent.pw_gid)
-    atomic(menu,pathlib.Path('YJnode').read_bytes(),mode=0o755)
+    menu_bytes=pathlib.Path('YJnode').read_bytes()
+    atomic(menu,menu_bytes,mode=0o755)
+    if old_menu in files:atomic(old_menu,menu_bytes,mode=0o755)
     atomic(unit,f"""[Unit]
 Description=Yuji Probe monitoring agent
 After=network-online.target
 Wants=network-online.target
 [Service]
-Type=simple
+Type=exec
 User={account}
 Group={account}
-ExecStart={install}/agent -config {state}/config.json
+{executable_lines(install/'agent', install/'wren-agent')} -config {state}/config.json
 Restart=always
 RestartSec=5
 NoNewPrivileges=true
@@ -198,6 +208,7 @@ TasksMax=32
 LimitNOFILE=128
 [Install]
 WantedBy=multi-user.target
+Alias={name}.service
 """.encode(),mode=0o644)
     subprocess.run(['systemctl','daemon-reload'],check=True)
     before=time.time();service('enable');service('restart')
@@ -210,6 +221,7 @@ WantedBy=multi-user.target
     else:raise RuntimeError('new Agent did not confirm WSS connection')
 except BaseException:
     service('stop',False)
+    if not was_enabled:service('disable',False)
     for path,value in files.items():
         if value is None:
             try:path.unlink()
@@ -222,7 +234,7 @@ except BaseException:
             except FileNotFoundError:pass
     os.chown(state,*old_dir[:2]);state.chmod(old_dir[2])
     subprocess.run(['systemctl','daemon-reload'],check=False)
-    service('enable' if was_enabled else 'disable',False)
+    if was_enabled:service('enable',False)
     if was_active:service('start',False)
     if identity:
         for leaf in ('client.key','client.pem'):(identity/leaf).unlink(missing_ok=True)
@@ -235,6 +247,6 @@ except BaseException:
     raise
 finally:
     for entry in keys.values():os.close(entry['fd'])
-print('被控管理菜单：sudo YJnode')
+print('被控管理菜单：sudo wren-node')
 print('probe_install_ok')
 PY

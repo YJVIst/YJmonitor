@@ -138,7 +138,17 @@ fn layout(path: &Path) -> Result<(PathBuf, String)> {
     if !permitted || path != Path::new("/var/lib").join(name).join("config.json") {
         return Err("unrecognized managed installation");
     }
-    Ok((Path::new("/opt").join(name), format!("{name}.service")))
+    let canonical = name
+        .replacen("vistart-probe-test-agent", "wren-agent-test", 1)
+        .replacen("vistart-probe-agent", "wren-agent", 1);
+    let unit = format!("{canonical}.service");
+    let legacy = format!("{name}.service");
+    let unit = if Path::new("/etc/systemd/system").join(&unit).exists() {
+        unit
+    } else {
+        legacy
+    };
+    Ok((Path::new("/opt").join(name), unit))
 }
 fn command(service: &str, action: &str) -> Result<()> {
     if !Command::new("/usr/bin/systemctl")
@@ -383,18 +393,29 @@ pub fn install_node_menu() -> Result<()> {
     if !st.is_dir() || st.uid() != 0 || st.mode() & 0o022 != 0 {
         return Err("unsafe command directory");
     }
-    let path = dir.join("YJnode");
+    let path = dir.join("wren-node");
     match fs::symlink_metadata(&path) {
         Ok(st) if st.is_file() && st.uid() == 0 && st.mode() & 0o022 == 0 && st.len() < 131072 => {
-            let raw = fs::read(&path).map_err(|_| "cannot read YJnode")?;
+            let raw = fs::read(&path).map_err(|_| "cannot read wren-node")?;
             if !raw.starts_with(b"#!/usr/bin/python3 -I\n# YJmonitor managed node menu\n") {
-                return Err("existing YJnode belongs to another installation");
+                return Err("existing wren-node belongs to another installation");
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        _ => return Err("existing YJnode belongs to another installation"),
+        _ => return Err("existing wren-node belongs to another installation"),
     }
-    atomic(&path, include_bytes!("../assets/YJnode"), 0o755)
+    let contents = include_bytes!("../assets/wren-node");
+    atomic(&path, contents, 0o755)?;
+    let legacy = dir.join("YJnode");
+    if fs::symlink_metadata(&legacy)
+        .is_ok_and(|s| s.is_file() && s.uid() == 0 && s.mode() & 0o022 == 0 && s.len() < 131072)
+        && fs::read(&legacy).is_ok_and(|raw| {
+            raw.starts_with(b"#!/usr/bin/python3 -I\n# YJmonitor managed node menu\n")
+        })
+    {
+        atomic(&legacy, contents, 0o755)?;
+    }
+    Ok(())
 }
 
 pub fn run(path: &Path) -> Result<()> {
@@ -519,6 +540,21 @@ pub fn run(path: &Path) -> Result<()> {
         }
         "terminal-prepare" => {
             install_node_menu()?;
+            let instance = install
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or("invalid instance")?;
+            let script = concat!(
+                include_str!("../../../ops/wren_units.py"),
+                "\nimport sys\nmigrate_node(sys.argv[1])\n"
+            );
+            if !Command::new("/usr/bin/python3")
+                .args(["-I", "-c", script, instance])
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                return Err("Agent service migration failed");
+            }
             let script = "set -eu; export PATH=/usr/sbin:/usr/bin:/sbin:/bin; command -v tmux >/dev/null && exit 0; if command -v apt-get >/dev/null; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq --no-install-recommends tmux >/dev/null 2>&1; elif command -v dnf >/dev/null; then dnf install -y -q tmux >/dev/null 2>&1; else exit 73; fi; command -v tmux >/dev/null";
             if !Command::new("/usr/bin/timeout")
                 .args(["150", "/bin/sh", "-c", script])

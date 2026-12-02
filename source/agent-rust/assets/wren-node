@@ -23,7 +23,8 @@ BASE = 'vistart-probe-agent'
 TEST = 'vistart-probe-test-agent'
 DEV = 'yjmonitor-dev-agent'
 SYSTEMD = Path('/etc/systemd/system')
-MENU = Path('/usr/local/bin/YJnode')
+MENU = Path('/usr/local/bin/wren-node')
+OLD_MENU = Path('/usr/local/bin/YJnode')
 MARKER = b'# YJmonitor managed node menu\n'
 LOCK = Path('/run/YJnode.lock')
 
@@ -63,9 +64,35 @@ def safe_url(value, scheme):
     return ''
 
 
+def service_name(name):
+    candidate = ('wren-agent-dev' if name == DEV else
+                 name.replace(TEST, 'wren-agent-test', 1).replace(BASE, 'wren-agent', 1))
+    try:
+        lines = read_file(SYSTEMD / (candidate + '.service'), root=True).decode().splitlines()
+    except (OSError, ValueError):
+        return name
+    binary = '/opt/yjmonitor-dev/agent/wren-agent' if name == DEV else f'/opt/{name}/wren-agent'
+    return candidate if f'ExecStart={binary} -config /var/lib/{name}/config.json' in lines else name
+
+
 def installed():
-    names = {p.name[:-8] for p in SYSTEMD.glob('*.service')
-             if (managed(p.name[:-8]) or p.name[:-8] == DEV) and not p.is_symlink()}
+    names = set()
+    for unit in SYSTEMD.glob('*.service'):
+        service = unit.stem
+        if unit.is_symlink():
+            continue
+        if managed(service) or service == DEV:
+            names.add(service)
+            continue
+        if service == 'wren-agent-dev':
+            instance = DEV
+        else:
+            match = re.fullmatch(r'wren-agent(-test)?(-[0-9a-f]{16})?', service)
+            if not match:
+                continue
+            instance = (TEST if match[1] else BASE) + (match[2] or '')
+        if service_name(instance) == service:
+            names.add(instance)
     for folder in Path('/opt').glob('vistart-probe-*agent*'):
         name = folder.name
         if (managed(name) and not folder.is_symlink() and (folder / 'agent').is_file()
@@ -90,12 +117,12 @@ def info(name):
     node = config.get('node_id', '')
     current = endpoint and node and health.get('node_id') == node and health.get('controller_url') == endpoint
     at = health.get('at') if current else None
-    active = subprocess.run(['systemctl', 'is-active', '--quiet', name + '.service']).returncode == 0
+    active = subprocess.run(['systemctl', 'is-active', '--quiet', service_name(name) + '.service']).returncode == 0
     fresh = active and isinstance(at, int) and 0 <= time.time() - at <= 90
     site = safe_url(health.get('panel_origin', '') if current else '', 'https')
     if not site:
         site = safe_url(config.get('panel_origin', ''), 'https')
-    return {'unit': name, 'endpoint': endpoint or '未知', 'site': site, 'node': node
+    return {'unit': service_name(name), 'endpoint': endpoint or '未知', 'site': site, 'node': node
             if isinstance(node, str) and re.fullmatch('[A-Za-z0-9_-]{8,64}', node) else '未知',
             'status': '上报正常' if fresh else ('运行中，等待上报确认' if active else '已停止'),
             'at': time.strftime('%Y-%m-%d %H:%M:%S %Z', time.localtime(at))
@@ -109,7 +136,7 @@ def show_list(snapshot):
         print(f"{index}. {item['endpoint']}  [{item['status']}]")
         if item['site']:
             print(f"   主控面板  {item['site']}")
-        print(f"   服务  {name}    节点 ID  {item['node']}    最近确认  {item['at']}")
+        print(f"   服务  {item['unit']}    节点 ID  {item['node']}    最近确认  {item['at']}")
 
 
 def show_menu(snapshot):
@@ -136,7 +163,7 @@ def show_menu(snapshot):
         keys = [paint(f'[{key}]', code) + ' ' + label for key, label in items]
         print('    '.join(keys))
 
-    print('\n' + paint('YJnode', '1;36') + '  被控管理' + paint(f'  ·  {len(snapshot)} 个实例', '2'))
+    print('\n' + paint('wren-node', '1;36') + '  被控管理' + paint(f'  ·  {len(snapshot)} 个实例', '2'))
     print(paint('─' * width, '36'))
     if not snapshot:
         print('本机未发现 YJmonitor Agent。')
@@ -300,10 +327,12 @@ def legacy_keys(name):
 def remove(name, selected_keys):
     if name not in installed():
         raise ValueError('实例已变化，请重新选择')
-    unit = SYSTEMD / (name + '.service')
+    unit = SYSTEMD / (service_name(name) + '.service')
     has_unit = unit.exists()
     contents = read_file(unit, root=True).decode().splitlines() if has_unit else []
     cmd = ('/opt/yjmonitor-dev/agent/agent-dual-stack.dev' if name == DEV else f'/opt/{name}/agent')
+    if unit.name != name + '.service':
+        cmd = str(Path(cmd).parent / 'wren-agent')
     if has_unit and f'ExecStart={cmd} -config /var/lib/{name}/config.json' not in contents:
         raise ValueError('服务启动路径与已知 Agent 安装布局不符')
     state = Path('/var/lib') / name
@@ -348,7 +377,7 @@ def remove(name, selected_keys):
         if dev:
             (Path('/etc') / name / 'config.json').unlink(missing_ok=True)
         else:
-            for f in ('agent', 'agent.manifest', 'agent.previous', 'agent.previous.manifest', 'agent.next', 'agent.rollback'):
+            for f in ('agent', 'wren-agent', 'wren-agent.next', 'agent.manifest', 'agent.previous', 'agent.previous.manifest', 'agent.next', 'agent.rollback'):
                 (install / f).unlink(missing_ok=True)
             legacy = {BASE: 'vistart-probe-recovery', TEST: 'vistart-probe-test-recovery'}
             (Path('/etc/sudoers.d') / legacy.get(name, name + '-recovery')).unlink(missing_ok=True)
@@ -368,6 +397,9 @@ def remove(name, selected_keys):
                 (install / f).unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 install.rmdir()
+        alias = SYSTEMD / (name + '.service')
+        if alias.is_symlink() and alias.resolve() == unit:
+            alias.unlink()
         unit.unlink(missing_ok=True)
     subprocess.run(['systemctl', 'daemon-reload'], check=True)
     with contextlib.suppress(OSError):
@@ -413,8 +445,9 @@ def apply_removal():
                     print(f"{row['unit']} 卸载未完成：{error}", file=sys.stderr)
                     failed = True
             if not installed():
-                if MENU.is_file() and MARKER in read_file(MENU, 131072, root=True).splitlines(keepends=True)[:3]:
-                    MENU.unlink()
+                for command in (MENU, OLD_MENU):
+                    if command.is_file() and not command.is_symlink() and MARKER in read_file(command, 131072, root=True).splitlines(keepends=True)[:3]:
+                        command.unlink()
                 print('本机已无 Agent。')
             if failed:
                 raise ValueError('部分实例需要重新检查')
@@ -458,7 +491,7 @@ def main():
     os.environ['PATH'] = '/usr/sbin:/usr/bin:/sbin:/bin'
     os.umask(0o077)
     if os.geteuid():
-        raise SystemExit('请使用 sudo YJnode。')
+        raise SystemExit('请使用 sudo wren-node。')
     if sys.argv[1:] == ['--apply']:
         apply_removal()
         return
@@ -466,7 +499,7 @@ def main():
         show_list({name: info(name) for name in installed()})
         return
     if sys.argv[1:]:
-        raise SystemExit('用法：YJnode 或 YJnode list')
+        raise SystemExit('用法：wren-node 或 wren-node list')
     while True:
         names = installed()
         snapshot = {name: info(name) for name in names}
@@ -483,7 +516,7 @@ def main():
         if not targets[0]:
             continue
         if action in ('2', '5'):
-            args = ['journalctl', '--no-pager', '-n', '100', '-u', targets[0] + '.service']
+            args = ['journalctl', '--no-pager', '-n', '100', '-u', snapshot[targets[0]]['unit'] + '.service']
             if action == '5':
                 print('按 Ctrl+C 返回菜单。', flush=True)
                 args.append('--follow')

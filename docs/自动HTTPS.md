@@ -8,18 +8,18 @@ Agent 的逐节点 mTLS 设置见[客户端证书配置](Agent客户端证书.md
 
 1. 准备两个不同的域名。主域名用于看板，可开启 CDN。Agent 副域名的 A 和 AAAA 记录必须直接解析到源站，关闭代理和 CDN，Cloudflare 选择「仅 DNS」（灰云）。
 2. 云安全组和本机防火墙允许访问 80、443。Cloudflare 的 SSL/TLS 回源模式应设为 **Full (strict)**。Flexible 会造成 HTTPS 跳转循环，脚本不会代改账户设置。
-3. 运行 sudo YJ，选择 **13 配置 Nginx + HTTPS**，分别填写主域名（如 probe.example.com）和 Agent 副域名（如 agent.example.com）。不要填写协议、端口或路径。
+3. 运行 sudo wren，选择 **13 配置 Nginx + HTTPS**，分别填写主域名（如 probe.example.com）和 Agent 副域名（如 agent.example.com）。不要填写协议、端口或路径。
 4. 通常无需其他输入。脚本申请 Let’s Encrypt 证书、生成站点、启用自动续期，并将主控改为回环监听。完成后显示 https://probe.example.com。
 
 也可以直接运行：
 
 ~~~sh
-sudo YJ https
+sudo wren https
 ~~~
 
 域名输入前会显示 Let’s Encrypt 订阅协议链接。脚本使用无邮箱 ACME 账户，不要求再填写邮箱；续期结果通过本机 systemd 日志查看。公开证书会进入证书透明度日志。
 
-此功能面向 /opt/YJ、YJ.service 的一键安装实例。已有宝塔手动安装的自定义目录、用户和服务名继续使用 [手动反向代理文档](反向代理.md)，不要将一键菜单强行指向旧实例。
+此功能面向 /opt/YJ、wren.service 的一键安装实例。已有宝塔手动安装的自定义目录、用户和服务名继续使用 [手动反向代理文档](反向代理.md)，不要将一键菜单强行指向旧实例。
 
 ## 主域名已开启 Cloudflare 代理
 
@@ -96,7 +96,7 @@ journalctl -u YJ-https-renew.service -n 60 --no-pager
 
 ### 站点主域名与 Agent 副域名
 
-运行 `sudo YJ https`（菜单 13）。安装结束时也可直接进入此步骤。
+运行 `sudo wren https`（菜单 13）。安装结束时也可直接进入此步骤。
 
 | 输入 | 用途 | 解析方式 |
 | --- | --- | --- |
@@ -109,6 +109,6 @@ journalctl -u YJ-https-renew.service -n 60 --no-pager
 
 **更换域名。** 先准备好新 DNS，再在面板设置提交新的主、副域名组合，重新验证管理员身份。自动托管模式会申请缺少的证书、检查两个公网入口、应用新绑定并调度既有节点迁移。主域名变化时从新地址重新登录。迁移期间保留旧副域名的 DNS，待已有节点在新地址上报后移除。无需重新登记节点或更换同一客户端 CA。节点管理状态可查看迁移结果，离线节点会重试。首次将旧的纯令牌节点迁入证书模式时，使用支持证书签发的恢复组件，或在节点上重新执行一次性接入命令。
 
-**宝塔或手动反向代理。** 在主控机运行 `sudo YJ domains-template monitor.example.com agent.example.com`。它准备本实例专属 CA，打印主域名附加配置和副域名 HTTPS server 的配置内容。用两个独立 HTTPS 站点分别保存；手动站点沿用自己的服务器证书续期。主站保留原面板反代，将 Host 传为实际主域名。副站删除与模板重复的默认 location；保留证书与 ACME 验证配置。Nginx 测试并重载后，在面板填写两域名。以后修改绑定前，先在自行维护的代理上准备新域名、服务器证书和同样的验证片段。主控仅管理自身绑定，不写宝塔站点文件。
+**宝塔或手动反向代理。** 在主控机运行 `sudo wren domains-template monitor.example.com agent.example.com`。它准备本实例专属 CA，打印主域名附加配置和副域名 HTTPS server 的配置内容。用两个独立 HTTPS 站点分别保存；手动站点沿用自己的服务器证书续期。主站保留原面板反代，将 Host 传为实际主域名。副站删除与模板重复的默认 location；保留证书与 ACME 验证配置。Nginx 测试并重载后，在面板填写两域名。以后修改绑定前，先在自行维护的代理上准备新域名、服务器证书和同样的验证片段。主控仅管理自身绑定，不写宝塔站点文件。
 
-从旧版本升级的原生安装，如果后台提示绑定服务尚未启用，在主控机运行一次 `sudo YJ domains-enable`。维护客户端 CA、节点证书和网关凭据时一并备份主控配置与控制数据。通过短时接入重新签发可更新节点叶证书，自动 HTTPS 定时器负责域名的服务器证书。
+从旧版本升级的原生安装，如果后台提示绑定服务尚未启用，在主控机运行一次 `sudo wren domains-enable`。维护客户端 CA、节点证书和网关凭据时一并备份主控配置与控制数据。通过短时接入重新签发可更新节点叶证书，自动 HTTPS 定时器负责域名的服务器证书。

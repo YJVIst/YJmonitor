@@ -337,6 +337,12 @@ def apply(cfg,request,cache=None):
                 src=root/name
                 if not src.is_file() or src.is_symlink():raise ValueError("YJ compatibility helper is unavailable")
                 dest=target/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dest)
+        if action=="rollback" and cfg.get("service")=="wren.service" and root in (pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")) and not (target/"ops/wren_units.py").exists():
+            # Runtime naming, the command wrapper and its domain drop-ins belong to the installation.
+            for name in ("manage.sh","ops/manage.py","ops/wren_units.py","ops/migrate-wren.py","ops/install-command.py","ops/update-panel.py","ops/templates/YJ-direct.service","ops/nginx_setup.py","ops/domain_bindings.py"):
+                dest=target/name
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(root/name,dest)
         for local in ("php-fpm.production.conf","php-fpm.test.conf","nginx-test.conf"):
             existing=root/"ops"/local
             if existing.is_file() and not existing.is_symlink():

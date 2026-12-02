@@ -22,10 +22,10 @@ for probe_crate in agent-rust controller-rust; do
   cargo build --locked --release --target "$probe_target"
   probe_target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
   if [[ "$probe_crate" == controller-rust ]]; then
-   cp "$probe_target_dir/$probe_target/release/vistart-probe-controller" "$probe_tmp/probe-linux-$probe_arch"
+   cp "$probe_target_dir/$probe_target/release/wren" "$probe_tmp/probe-linux-$probe_arch"
   else
    probe_version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
-   cp "$probe_target_dir/$probe_target/release/vistart-probe-agent" "$probe_tmp/vistart-probe-agent-$probe_version-linux-$probe_arch"
+   cp "$probe_target_dir/$probe_target/release/wren-agent" "$probe_tmp/vistart-probe-agent-$probe_version-linux-$probe_arch"
   fi
  done
 done

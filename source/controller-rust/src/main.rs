@@ -106,7 +106,7 @@ fn options() -> Result<Options, &'static str> {
             "-init" => o.init = true,
             "--reset-mfa" => o.reset_mfa = true,
             "--version" | "-version" => {
-                println!("vistart-probe-controller {VERSION} rust");
+                println!("wren {VERSION} rust");
                 std::process::exit(0)
             }
             _ => return Err("unsupported argument"),

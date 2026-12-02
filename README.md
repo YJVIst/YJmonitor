@@ -25,7 +25,7 @@ curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 https://raw.githubuse
 bash /root/YJ.sh
 ~~~
 
-安装脚本自动创建服务用户、私有数据目录并设置权限，无需手动准备。只填写站点名称，安装结束显示 **IP:端口** 与随机生成的管理员密码。运行 sudo YJ 进入管理菜单。服务用户为 YJ，程序 /opt/YJ、数据 /var/lib/YJ、配置 /etc/YJ，开机服务为 YJ.service。
+安装脚本自动创建服务用户、私有数据目录并设置权限，无需手动准备。只填写站点名称，安装结束显示 **IP:端口** 与随机生成的管理员密码。运行 sudo wren 进入管理菜单。服务用户为 YJ，程序 /opt/YJ、数据 /var/lib/YJ、配置 /etc/YJ，开机服务为 wren.service。
 
 安装时还会从 GitHub 下载 amd64 / arm64 Agent 和原始签名清单，校验后放入主控私有缓存。已有主控遇到“Agent 下载或签名校验失败”时，重新下载上面的安装脚本，运行 `bash /root/YJ.sh --repair-agent-source`。[发布源修复说明](docs/Agent发布源修复.md)。
 
@@ -39,9 +39,11 @@ bash /root/YJ.sh
 
 [群组通知设置](docs/Telegram群组通知.md) · [终端链路与流控](docs/终端链路-0.11.2.md)
 
+主控进程和执行文件名为 `wren`，被控为 `wren-agent`。默认服务是 `wren.service` 和 `wren-agent.service`。同机连接多个主控时，附加的 Agent 服务名带实例后缀。已有一键安装完成包升级后，可按 [旧名称迁移步骤](docs/Linux一键安装.md#从旧名称升级) 切换服务。
+
 ## 被控机管理
 
-运行 `sudo YJnode` 查看本机各实例上报的主控、节点 ID、最近确认时间和日志。可以选择卸载一个实例，也可输入 `ALL` 确认全部卸载。最早公开版 Agent 0.1.3-rust.1 可单独安装菜单后直接卸载。[多实例管理与旧版卸载](docs/服务器管理.md)
+运行 `sudo wren-node` 查看本机各实例上报的主控、节点 ID、最近确认时间和日志。可以选择卸载一个实例，也可输入 `ALL` 确认全部卸载。最早公开版 Agent 0.1.3-rust.1 可单独安装菜单后直接卸载。[多实例管理与旧版卸载](docs/服务器管理.md)
 
 ## 发行内容
 

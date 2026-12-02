@@ -330,7 +330,9 @@ async fn manage(app: &App, node: &Node, task: &Transfer) -> Result<(), &'static 
                     )
                     .await;
                 if !result.is_ok_and(|r| r.lines().any(|v| v.trim() == r#"{"ok":true}"#)) {
-                    return Err("Agent 已更新，tmux 未就绪；请重新部署 Agent 或在服务器安装 tmux");
+                    return Err(
+                        "Agent 已更新，服务迁移、管理菜单或 tmux 准备未完成，请检查被控服务日志后重试",
+                    );
                 }
             }
             Ok(())

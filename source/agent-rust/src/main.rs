@@ -13,13 +13,13 @@ fn config_path() -> Result<Option<PathBuf>> {
     let mut path = PathBuf::from("/var/lib/vistart-probe-agent/config.json");
     while let Some(arg) = args.next() {
         if arg == "--version" || arg == "-version" {
-            println!("vistart-probe-agent {VERSION} (Rust)");
+            println!("wren-agent {VERSION} (Rust)");
             return Ok(None);
         }
         if arg == "-config" || arg == "--config" {
             path = args.next().ok_or("configuration path required")?.into();
         } else {
-            return Err("usage: vistart-probe-agent [-config PATH] [--version]");
+            return Err("usage: wren-agent [-config PATH] [--version]");
         }
     }
     Ok(Some(path))

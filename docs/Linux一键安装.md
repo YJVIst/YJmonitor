@@ -32,7 +32,7 @@ HTTP 不加密。添加节点与使用终端前，可以选择菜单 13，分别
 ## 管理菜单
 
 ~~~sh
-sudo YJ
+sudo wren
 ~~~
 
 顶部显示版本、运行状态和地址。菜单提供：
@@ -53,7 +53,7 @@ sudo YJ
 
 菜单兼容窄终端，NO_COLOR=1 可关闭颜色。日志默认显示最近 80 行，不会让菜单停留在持续刷新的日志流中。
 
-命令行也可以运行 yuji-probe summary、yuji-probe restart、yuji-probe backup、yuji-probe https。现有宝塔手动安装的服务路径不同，不要将此菜单直接用于管理旧实例；继续使用后台的签名更新与对应 systemd 服务。
+命令行也可以运行 wren summary、wren restart、wren backup、wren https。现有宝塔手动安装的服务路径不同，不要将此菜单直接用于管理旧实例；继续使用后台的签名更新与对应 systemd 服务。
 
 ## 路径与备份
 
@@ -63,12 +63,16 @@ sudo YJ
 | 程序 | /opt/YJ |
 | 私有状态 | /var/lib/YJ/control |
 | 安装配置 | /etc/YJ |
-| 系统服务 | YJ.service |
-| 管理命令 | /usr/local/bin/YJ（运行 sudo YJ） |
+| 系统服务 | wren.service |
+| 管理命令 | /usr/local/bin/wren（运行 sudo wren） |
 | 本机备份 | /var/backups/yuji-probe |
 | 签名更新器 | /etc/YJ/update/main.json |
 
 本机备份会短暂停止主控以取得一致状态，然后恢复原运行状态；备份只允许 root 读取，内含密钥，不应放进网站目录。跨服务器迁移优先使用后台的加密备份、恢复与迁移流程。程序卸载后保留数据，不会清除被控服务器。
+
+## 从旧名称升级
+
+旧版一键安装升级到包含 Wren 的程序包后，在主控机执行一次 `sudo python3 /opt/YJ/ops/migrate-wren.py`。旧实例在 /opt/yuji-probe 时使用相应目录。迁移会短暂重启服务，接续原数据、运行账号与 systemd 配置，并登记签名更新器。以后运行 `sudo wren`。自定义 systemd 部署请按部署教程核对自己的启动参数和更新器登记。
 
 ## 更新
 
@@ -88,4 +92,4 @@ bash install.sh --release-dir /root/yuji-release --site-name '羽迹探针'
 
 ## 旧仓库迁移
 
-仓库已更名为 YJVIst/YJmonitor。旧版更新器严格固定原仓库地址，已有安装先按 [仓库更名迁移说明](仓库更名-0.11.2.md) 运行一次迁移脚本。签名公钥、私有状态和节点凭据保持兼容。旧版一键安装实例会同时安装 sudo YJ 入口，旧 yuji-probe 命令作为兼容别名保留。
+仓库已更名为 YJVIst/YJmonitor。旧版更新器严格固定原仓库地址，已有安装先按 [仓库更名迁移说明](仓库更名-0.11.2.md) 运行一次迁移脚本。签名公钥、私有状态和节点凭据保持兼容。旧版一键安装实例会同时安装 sudo wren 入口，旧 yuji-probe 命令作为兼容别名保留。

@@ -9,6 +9,10 @@ publish = false
 [features]
 test-deployment = []
 
+[[bin]]
+name = "wren"
+path = "src/main.rs"
+
 [dependencies]
 vistart-probe-agent = { path = "../agent-rust" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"] }

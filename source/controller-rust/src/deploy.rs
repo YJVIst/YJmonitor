@@ -347,6 +347,10 @@ pub fn installation(
             .replace("vistart-probe", "vistart-probe-test")
             .replace("PROBE_AGENT_NAMESPACE", "vistart-probe-test-agent");
     }
+    let script = script.replace(
+        "# __WREN_UNITS__",
+        include_str!("../../../ops/wren_units.py"),
+    );
     let authorized = format!(
         "from=\"127.0.0.1,::1\",no-agent-forwarding,no-port-forwarding,no-X11-forwarding {public} vistart-probe-managed\n"
     );
@@ -358,7 +362,7 @@ pub fn installation(
         ("install.sh", script.as_bytes(), 0o600),
         (
             "YJnode",
-            include_bytes!("../../agent-rust/assets/YJnode").as_slice(),
+            include_bytes!("../../agent-rust/assets/wren-node").as_slice(),
             0o755,
         ),
         (

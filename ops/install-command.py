@@ -9,7 +9,7 @@ def content(root):
     return '#!/bin/sh\nexec /bin/bash '+str(pathlib.Path(root))+'/manage.sh "$@"\n'
 
 def paths(directory,root="/opt/yuji-probe"):
-    names=("YJ",) if pathlib.Path(root)==pathlib.Path("/opt/YJ") else ("YJ","yuji-probe")
+    names=("wren","YJ") if pathlib.Path(root)==pathlib.Path("/opt/YJ") else ("wren","YJ","yuji-probe")
     return [pathlib.Path(directory)/name for name in names]
 
 def check(path,expected):
@@ -45,5 +45,5 @@ if __name__=="__main__":
     try:
         if os.geteuid()!=0:raise ValueError("请使用 root 运行")
         parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--root",default=str(pathlib.Path(__file__).resolve().parent.parent))
-        args=parser.parse_args();install(args.root);print("管理菜单：sudo YJ")
+        args=parser.parse_args();install(args.root);print("管理菜单：sudo wren")
     except Exception as e:print(str(e),file=sys.stderr);sys.exit(1)

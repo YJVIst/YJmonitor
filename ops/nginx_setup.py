@@ -25,6 +25,7 @@ import urllib.request
 
 LEGACY = pathlib.Path(__file__).resolve().parents[1] == pathlib.Path('/opt/yuji-probe')
 NAME = 'yuji-probe' if LEGACY else 'YJ'
+PANEL_SERVICE = 'wren'
 ROOT = pathlib.Path('/opt') / NAME
 CONF = pathlib.Path('/etc') / NAME / 'https'
 WORK = pathlib.Path('/var/lib') / (NAME + '-https')
@@ -1131,7 +1132,7 @@ def renew():
 if __name__ == '__main__':
     try:
         if os.geteuid() != 0 or sys.argv[1:] != ['--renew']:
-            raise ValueError('请使用 sudo YJ https；本入口仅供证书续期')
+            raise ValueError('请使用 sudo wren https；本入口仅供证书续期')
         import fcntl
         os.umask(0o077)
         with open('/run/' + NAME + '-manage.lock', 'a') as lock:

@@ -30,16 +30,19 @@ def service_info(service):
     origin = re.search(r' -origin (https?://[^ ;]+)', args)
     if not listen or not origin or ' -web' not in args or not user or pwd.getpwnam(user).pw_uid == 0:
         raise ValueError('需要以独立服务账号运行的原生 -web 主控，并监听 127.0.0.1')
-    return user, int(listen[1]), origin[1]
+    canonical = prop('Id').removesuffix('.service')
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,80}', canonical):
+        raise ValueError('无法确定主控服务名')
+    return user, int(listen[1]), origin[1], canonical
 
 
 def main():
     if os.geteuid() or len(sys.argv) < 3:
         raise ValueError('用法：sudo python3 ops/manual_domains.py enable 服务名，或 template 服务名 主域名 副域名')
     action, service, *args = sys.argv[1:]
-    if service in ('YJ', 'yuji-probe'):
-        raise ValueError('一键安装实例请使用 sudo YJ domains-template 主域名 副域名')
-    user, port, initial = service_info(service)
+    if service in ('YJ', 'yuji-probe') or (service == 'wren' and Path('/etc/YJ/instance.json').is_file()):
+        raise ValueError('一键安装实例请使用 sudo wren domains-template 主域名 副域名')
+    user, port, initial, nx.PANEL_SERVICE = service_info(service)
     nx.NAME = service
     nx.CONF = Path('/etc') / (service + '-domains') / 'https'
     base = nx.CONF.parent
@@ -62,7 +65,7 @@ def main():
             return
         if action != 'apply' or args:
             raise ValueError('参数不正确')
-        drop = nx.SYSTEMD/(service+'.service.d')/'96-panel-domain.conf'
+        drop = nx.SYSTEMD/(nx.PANEL_SERVICE+'.service.d')/'96-panel-domain.conf'
         origin = initial
         if drop.exists():
             nx.trusted(drop)

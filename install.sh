@@ -262,17 +262,19 @@ if (( yuji_repair )); then
  exit 0
 fi
 if [[ -f /opt/YJ/manage.sh && -f /etc/YJ/instance.json ]]; then
+ [[ ! -f /opt/YJ/ops/migrate-wren.py ]] || python3 /opt/YJ/ops/migrate-wren.py
  python3 /opt/YJ/ops/install-command.py
  exec bash /opt/YJ/manage.sh
 fi
 # Never replace or silently duplicate an existing standard installation.
 if [[ -f /opt/yuji-probe/manage.sh && -f /etc/yuji-probe/instance.json ]]; then
+ [[ ! -f /opt/yuji-probe/ops/migrate-wren.py ]] || python3 /opt/yuji-probe/ops/migrate-wren.py
  [[ ! -f /opt/yuji-probe/ops/install-command.py ]] || python3 /opt/yuji-probe/ops/install-command.py --root /opt/yuji-probe
  exec bash /opt/yuji-probe/manage.sh
 fi
 yuji_resume=0
 yuji_partial_clear=1
-for yuji_path in /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /usr/local/bin/yuji-probe; do
+for yuji_path in /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /usr/local/bin/yuji-probe; do
  [[ ! -e "$yuji_path" && ! -L "$yuji_path" ]] || yuji_partial_clear=0
 done
 if (( yuji_partial_clear )) && [[ -f /etc/YJ/initial-admin.json && ! -L /etc/YJ/initial-admin.json && ! -s /etc/YJ/initial-admin.json ]]; then
@@ -291,7 +293,7 @@ fi
 if (( yuji_resume )); then
  printf '\n  检测到未完成的安装，将保留 /var/lib/YJ 中的数据并继续。\n'
 else
- for yuji_path in /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /opt/YJ /var/lib/YJ /etc/YJ /etc/systemd/system/YJ.service /usr/local/bin/YJ /usr/local/bin/yuji-probe; do
+ for yuji_path in /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /opt/YJ /var/lib/YJ /etc/YJ /etc/systemd/system/YJ.service /usr/local/bin/YJ /usr/local/bin/yuji-probe; do
   [[ ! -e "$yuji_path" && ! -L "$yuji_path" ]] || die "已有 $yuji_path，安装已停止。现有站点请按升级文档操作。"
  done
  getent passwd YJ >/dev/null && die 'YJ 系统账户已存在，请先核对现有部署。'
@@ -430,7 +432,8 @@ finally:
     try: os.unlink(tmp)
     except FileNotFoundError: pass
 PYINIT
-python3 -c 'import json;d=json.load(open("/etc/YJ/initial-admin.json"));d.pop("url");print(json.dumps(d))' | runuser -u YJ -- /opt/YJ/bin/probe-linux-"$yuji_arch" -web -state /var/lib/YJ/control -origin "$yuji_origin" --install
+install -m 0755 "/opt/YJ/bin/probe-linux-$yuji_arch" /opt/YJ/bin/wren
+python3 -c 'import json;d=json.load(open("/etc/YJ/initial-admin.json"));d.pop("url");print(json.dumps(d))' | runuser -u YJ -- /opt/YJ/bin/wren -web -state /var/lib/YJ/control -origin "$yuji_origin" --install
 if [ -f /opt/YJ/ops/domain_bindings.py ]; then
   python3 -c 'import sys;sys.path.insert(0,"/opt/YJ/ops");import domain_bindings;domain_bindings.enable()'
 fi
@@ -441,8 +444,8 @@ python3 - <<'PYSHOW'
 import json
 d=json.load(open('/etc/YJ/initial-admin.json'))
 print('  访问地址  '+d['url']+'\n  管理员    '+d['username']+'\n  初始密码  '+d['password'])
-print('\n  管理菜单  sudo YJ\n  反向代理  https://github.com/YJVIst/YJmonitor/blob/main/docs/反向代理.md')
-print('\n  自动 HTTPS：运行 sudo YJ，选择 13。准备主域名和 Agent 副域名；副域名只允许「仅 DNS」，关闭代理及 CDN。')
+print('\n  管理菜单  sudo wren\n  反向代理  https://github.com/YJVIst/YJmonitor/blob/main/docs/反向代理.md')
+print('\n  自动 HTTPS：运行 sudo wren，选择 13。准备主域名和 Agent 副域名；副域名只允许「仅 DNS」，关闭代理及 CDN。')
 print('\n  初始凭据保存在 /etc/YJ/initial-admin.json（仅 root 可读）。')
 PYSHOW
 

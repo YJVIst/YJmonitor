@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 YUJI_ROOT=$(cd -- "$(dirname -- "$0")" && pwd -P)
-case "$YUJI_ROOT" in /opt/YJ) YUJI_SERVICE=YJ.service;; /opt/yuji-probe) YUJI_SERVICE=yuji-probe.service;; *) printf '请使用已安装的 sudo YJ。\n';exit 1;; esac
+case "$YUJI_ROOT" in /opt/YJ|/opt/yuji-probe) YUJI_SERVICE=wren.service;; *) printf '请使用已安装的 sudo wren。\n';exit 1;; esac
 readonly YUJI_ROOT YUJI_SERVICE
 readonly YUJI_OPS="$YUJI_ROOT/ops/manage.py"
 yuji_color='' yuji_dim='' yuji_reset=''
@@ -12,7 +12,7 @@ if [[ -t 1 && ${TERM:-dumb} != dumb && -z ${NO_COLOR:-} ]]; then
  yuji_color=$'\033[36m';yuji_dim=$'\033[2m';yuji_reset=$'\033[0m'
 fi
 if (( $# )); then exec python3 "$YUJI_OPS" "$@";fi
-(( EUID == 0 )) || { printf '请使用 sudo YJ。\n';exit 1;}
+(( EUID == 0 )) || { printf '请使用 sudo wren。\n';exit 1;}
 while true; do
  printf '\n  %s羽迹探针%s  /  管理\n' "$yuji_color" "$yuji_reset"
  printf '  %s──────────────────────────────%s\n' "$yuji_dim" "$yuji_reset"

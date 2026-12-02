@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[2] / 'source/agent-rust/assets/YJnode'
+SOURCE = Path(__file__).resolve().parents[2] / 'source/agent-rust/assets/wren-node'
 loader = importlib.machinery.SourceFileLoader('node_menu', str(SOURCE))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 menu = importlib.util.module_from_spec(spec)
