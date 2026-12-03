@@ -4,6 +4,8 @@
 
 WSS 继续校验主控域名、服务端证书和节点令牌。启用客户端证书后，TLS 入口还会验证 Agent 的证书与私钥持有证明；主控将该张叶证书的 SHA-256 与节点 ID 匹配。直连使用 Nginx，经 Cloudflare 橙云时使用边缘 mTLS。两种模式均需信任终止 TLS 的入口。
 
+本版标准双域名安装会在一次性接入或 SSH 安装过程中签发证书。以下手工签发及 Worker 配置用于已有自管策略的维护；正常双域名接入请使用[一键 HTTPS 流程](自动HTTPS.md)。
+
 ## 为一台节点准备身份证书
 
 在被控机用 root 创建独立的密钥和 CSR，示例中的 NODE_ID 替换成管理后台的真实节点 ID。每台节点单独生成。私钥留在这台机器。
@@ -58,7 +60,7 @@ Environment=YJ_AGENT_MTLS_POLICY=%d/agent-mtls.json
 python3 ops/agent-mtls.py "$POLICY" nginx-headers /etc/YJ/agent-mtls/headers.conf
 ~~~
 
-已有独立 Agent location 的模板可直接在该 location 内 include。通过 YJ https 生成的站点会保留 /etc/YJ/agent-mtls/实际域名/server-*.conf 入口，可在其中加入以下配置，端口按该实例实际监听地址填写。用 nginx -t 核对后 reload。
+已有独立 Agent location 的模板可直接在该 location 内 include。通过旧版一键 HTTPS 菜单生成的站点会保留 /etc/YJ/agent-mtls/实际域名/server-*.conf 入口，可在其中加入以下配置，端口按该实例实际监听地址填写。用 nginx -t 核对后 reload。
 
 ~~~nginx
 ssl_client_certificate /etc/YJ/agent-mtls/client-ca.pem;
