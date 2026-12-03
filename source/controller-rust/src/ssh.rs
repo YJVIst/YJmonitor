@@ -239,7 +239,12 @@ pub async fn remote(
         quote(&marker)
     );
     let command = format!("sudo -k -S -p '' sh -c {}", quote(&wrapper));
-    let mut payload = Zeroizing::new(format!("{password}\n{marker}\n").into_bytes());
+    let size = password.len() + marker.len() + 2 + input.len();
+    let mut payload = Zeroizing::new(Vec::with_capacity(size));
+    payload.extend_from_slice(password.as_bytes());
+    payload.push(b'\n');
+    payload.extend_from_slice(marker.as_bytes());
+    payload.push(b'\n');
     payload.extend_from_slice(input);
     exec(client, &command, &payload, 32768).await
 }

@@ -137,11 +137,11 @@ async fn api(
         } else {
             16384
         };
-        let bytes = timeout(Duration::from_secs(10), to_bytes(req.into_body(), max_body))
+        let bytes: Vec<u8> = timeout(Duration::from_secs(10), to_bytes(req.into_body(), max_body))
             .await
             .map_err(|_| ApiError::new(408, "请求超时"))?
             .map_err(|_| ApiError::new(413, "请求内容过大"))?
-            .to_vec();
+            .into();
         if c.path == "/api/enroll/certificate" && c.method == "POST" {
             return crate::domains::issue_certificate(app.clone(), bytes).await;
         }
@@ -181,7 +181,7 @@ async fn api(
         if c.path == "/api/admin/terminal-route" && c.method == "POST" {
             return crate::diagnostics::api(app.clone(), c, bytes);
         }
-        dispatch(&app, &c, &bytes)
+        dispatch(&app, &c, &zeroize::Zeroizing::new(bytes))
     };
     crate::web::secure(
         match timeout(Duration::from_secs(request_timeout), result).await {

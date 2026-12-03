@@ -21,7 +21,7 @@ struct NodeInput {
     ip: String,
     port: i64,
     username: String,
-    password: String,
+    password: zeroize::Zeroizing<String>,
     country: String,
     city: String,
     code: String,

@@ -7,14 +7,14 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::time::timeout;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 const RELEASE_VERSION: &str = "0.11.20";
 pub const AGENT_VERSION: &str = "0.2.13";
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Input {
     id: String,
-    password: String,
+    password: Zeroizing<String>,
 }
 pub fn ensure_secret(app: &App, i: &mut Inner, id: &str) -> ApiResult<NodeSecret> {
     if let Some(s) = i.data.secrets.get(id)
@@ -122,10 +122,10 @@ pub fn begin(app: &App, i: &mut Inner, c: &Context, body: &[u8]) -> ApiResult<Ap
     app.record(i, "deploy_started", &node.public.name);
     let app = app.clone();
     let job_id = job.id.clone();
-    let password = Zeroizing::new(v.password);
+    let password = v.password;
     tokio::spawn(async move {
         let _slot = slot;
-        let result = tokio::select! {_=app.0.stop.cancelled()=>Err("服务正在关闭，部署已停止"),r=timeout(Duration::from_secs(240),run(&app,&job_id,&node,&secret,&agent_token,&password))=>r.unwrap_or(Err("部署超时，请检查节点连接"))};
+        let result = tokio::select! {_=app.0.stop.cancelled()=>Err("服务正在关闭，部署已停止"),r=timeout(Duration::from_secs(240),run(&app,&job_id,&node,&secret,&agent_token,password))=>r.unwrap_or(Err("部署超时，请检查节点连接"))};
         match result {
             Ok(()) => progress(&app, &job_id, "done", "Agent 已连接，监控数据已就绪"),
             Err(message) => progress(&app, &job_id, "failed", message),
@@ -396,7 +396,7 @@ impl Drop for RemoteDir {
     fn drop(&mut self) {
         let c = self.client.clone();
         let u = self.user.clone();
-        let p = Zeroizing::new(self.password.to_string());
+        let p = std::mem::take(&mut self.password);
         let path = self.path.clone();
         tokio::spawn(async move {
             let _ = timeout(
@@ -404,6 +404,7 @@ impl Drop for RemoteDir {
                 ssh::remote(&c, &u, &p, &format!("rm -rf -- {}", ssh::quote(&path)), &[]),
             )
             .await;
+            drop(p);
             let _ = timeout(
                 Duration::from_secs(1),
                 c.disconnect(russh::Disconnect::ByApplication, "deployment finished", ""),
@@ -418,19 +419,22 @@ async fn run(
     node: &Node,
     secret: &NodeSecret,
     agent_token: &[u8],
-    password: &str,
+    mut password: Zeroizing<String>,
 ) -> Result<(), &'static str> {
     let port = u16::try_from(node.port).map_err(|_| "SSH 端口不正确")?;
-    let (client, server_key) = ssh::password_client(&node.ip, port, &node.username, password)
+    let (client, server_key) = ssh::password_client(&node.ip, port, &node.username, &password)
         .await
         .map_err(|_| "SSH 登录失败，请检查地址、端口、用户名和密码")?;
+    if node.username == "root" {
+        password.zeroize();
+    }
     let mut secret = secret.clone();
     ssh::bind_recovery(app, &node.public.id, &mut secret, &server_key)?;
     progress(app, job, "running", "正在检查系统与架构");
     let check = ssh::remote(
         &client,
         &node.username,
-        password,
+        &password,
         "sh -s -- prepare",
         include_bytes!("../assets/agent-platform.sh"),
     )
@@ -457,10 +461,11 @@ async fn run(
         )
         .map_err(|_| "安装文件准备失败")?,
     );
+    drop(config);
     let temp = ssh::remote(
         &client,
         &node.username,
-        password,
+        &password,
         "umask 077; mktemp -d /var/tmp/vistart-probe-install.XXXXXXXX",
         &[],
     )
@@ -473,21 +478,22 @@ async fn run(
     if suffix.len() != 8 || !suffix.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("安装目录创建失败");
     }
-    let _cleanup = RemoteDir {
+    let cleanup = RemoteDir {
         client: client.clone(),
         user: node.username.clone(),
-        password: Zeroizing::new(password.into()),
+        password,
         path: temp.into(),
     };
     ssh::remote(
         &client,
         &node.username,
-        password,
+        &cleanup.password,
         &format!("tar -xzf - -C {}", ssh::quote(temp)),
         &payload,
     )
     .await
     .map_err(|_| "Agent 上传失败")?;
+    drop(payload);
     progress(app, job, "running", "正在安装独立探针服务");
     {
         let mut i = app.lock();
@@ -501,12 +507,13 @@ async fn run(
     ssh::remote(
         &client,
         &node.username,
-        password,
+        &cleanup.password,
         &format!("cd {} && sh ./install.sh", ssh::quote(temp)),
         &[],
     )
     .await
     .map_err(|_| "Agent 安装失败，请检查系统权限、依赖和磁盘空间")?;
+    drop(cleanup);
     progress(app, job, "running", "安装完成，等待 WSS 首次上报");
     for _ in 0..45 {
         tokio::time::sleep(Duration::from_secs(1)).await;

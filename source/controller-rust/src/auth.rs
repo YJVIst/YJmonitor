@@ -5,36 +5,37 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::Deserialize;
 use serde_json::json;
 use sha1::Sha1;
+use zeroize::Zeroizing;
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Login {
     username: String,
-    password: String,
-    code: String,
+    password: Zeroizing<String>,
+    code: Zeroizing<String>,
     captcha_id: String,
     captcha_answer: String,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Password {
-    current: String,
-    new: String,
+    current: Zeroizing<String>,
+    new: Zeroizing<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct UsernameInput {
     username: String,
-    current: String,
+    current: Zeroizing<String>,
 }
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Mfa {
-    password: String,
-    code: String,
+    password: Zeroizing<String>,
+    code: Zeroizing<String>,
 }
 pub fn totp(secret: &str, counter: i64) -> Option<String> {
-    let key = BASE32_NOPAD.decode(secret.as_bytes()).ok()?;
+    let key = Zeroizing::new(BASE32_NOPAD.decode(secret.as_bytes()).ok()?);
     if key.len() != 20 || counter < 0 {
         return None;
     }
@@ -96,7 +97,7 @@ impl Drop for LoginWork {
         self.app.lock().login_ips.remove(&self.ip);
     }
 }
-pub(crate) async fn password_matches(hash: String, password: String) -> bool {
+async fn password_matches(hash: String, password: Zeroizing<String>) -> bool {
     if password.len() > 72 {
         return false;
     }
@@ -155,7 +156,7 @@ pub(crate) fn invalidate(i: &mut Inner) {
     }
 }
 pub async fn login(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
-    let mut v: Login = decode(&body)?;
+    let mut v: Login = decode(&Zeroizing::new(body))?;
     let (x, hash, version, captcha_checked, work) = {
         let mut i = app.lock();
         let x = app.guard(&mut i, &c, false, true)?;
@@ -198,7 +199,7 @@ pub async fn login(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
         )
     };
     if v.password.len() > 72 || v.username.len() > 80 {
-        v.password = "invalid".into();
+        v.password = Zeroizing::new("invalid".to_owned());
     }
     let (matched, _work) = tokio::task::spawn_blocking(move || {
         (bcrypt::verify(&v.password, &hash).unwrap_or(false), work)
@@ -237,7 +238,7 @@ pub async fn login(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
     Ok(ApiReply::session(i.info(&x), &x.id))
 }
 pub async fn password(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
-    let v: Password = decode(&body)?;
+    let v: Password = decode(&Zeroizing::new(body))?;
     if !valid_password(&v.new) {
         return Err(ApiError::new(400, "新密码需为 12–72 字节"));
     }
@@ -276,7 +277,7 @@ pub async fn password(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply
     Ok(ApiReply::session(i.info(&x), &x.id))
 }
 pub async fn change_username(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
-    let mut v: UsernameInput = decode(&body)?;
+    let mut v: UsernameInput = decode(&Zeroizing::new(body))?;
     v.username = v.username.trim().to_owned();
     if !username(&v.username) {
         return Err(ApiError::new(
@@ -325,10 +326,12 @@ pub async fn change_username(app: App, c: Context, body: Vec<u8>) -> ApiResult<A
     Ok(ApiReply::session(i.info(&next), &next.id))
 }
 pub async fn mfa(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
+    let body = Zeroizing::new(body);
     if c.method != "POST" {
         return Err(ApiError::new(405, "请求方法不正确"));
     }
     let v: Mfa = decode(&body)?;
+    drop(body);
     let action = c.path.strip_prefix("/api/admin/mfa/").unwrap_or("");
     if !["setup", "enable", "disable"].contains(&action) {
         return Err(ApiError::new(404, "接口不存在"));
@@ -413,13 +416,17 @@ pub async fn mfa(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
 
 pub fn recovery_digest(code: &str) -> Option<String> {
     use sha2::{Digest, Sha256};
-    let code = code.replace('-', "").to_ascii_lowercase();
-    if code.len() != 32 || !code.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
+    let mut hash = Sha256::new();
+    hash.update(b"yuji-recovery-v1:");
+    let mut length = 0;
+    for byte in code.bytes().filter(|&byte| byte != b'-') {
+        if !byte.is_ascii_hexdigit() || length == 32 {
+            return None;
+        }
+        hash.update([byte.to_ascii_lowercase()]);
+        length += 1;
     }
-    Some(hex::encode(Sha256::digest(
-        format!("yuji-recovery-v1:{code}").as_bytes(),
-    )))
+    (length == 32).then(|| hex::encode(hash.finalize()))
 }
 pub fn new_recovery(auth: &mut Auth) -> Vec<String> {
     let codes: Vec<String> = (0..10)
@@ -436,7 +443,7 @@ pub fn new_recovery(auth: &mut Auth) -> Vec<String> {
     codes
 }
 pub async fn elevate(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
-    let v: Mfa = decode(&body)?;
+    let v: Mfa = decode(&Zeroizing::new(body))?;
     let (hash, version) = {
         let mut i = app.lock();
         app.guard(&mut i, &c, true, true)?;
@@ -501,6 +508,25 @@ pub fn require_elevated(i: &Inner, c: &Context) -> ApiResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submitted_recovery_codes_keep_the_original_digest() {
+        let expected = "3794af497432dcc236f259a25a567ba31f5f4aec29e9c5d917b50ea614a1970c";
+        for code in [
+            "0123456789abcdef0123456789abcdef",
+            "01234567-89ABCDEF-01234567-89aBcDeF",
+        ] {
+            assert_eq!(recovery_digest(code).as_deref(), Some(expected));
+        }
+        for code in [
+            "",
+            "0123456789abcdef0123456789abcde",
+            "0123456789abcdef0123456789abcdef0",
+            "0123456789abcdef0123456789abcdeg",
+        ] {
+            assert_eq!(recovery_digest(code), None);
+        }
+    }
 
     struct AccountFixture {
         app: App,
