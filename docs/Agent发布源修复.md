@@ -1,6 +1,6 @@
 # 修复主控的 Agent 发行缓存
 
-主控 0.11.19 使用 Agent 0.2.12。添加节点提示下载或签名校验失败时，在主控机运行与当前主控版本匹配的修复工具。
+主控 0.11.20 使用 Agent 0.2.13。添加节点提示下载或签名校验失败时，在主控机运行与当前主控版本匹配的修复工具。
 
 ~~~sh
 sudo python3 /opt/wren/ops/agent-release.py --state /var/lib/wren/control
@@ -10,8 +10,8 @@ sudo python3 /opt/wren/ops/agent-release.py --state /var/lib/wren/control
 
 也可使用本版安装脚本的 `--repair-agent-source` 参数自动查找单个已登记实例。离线部署需在 root 管理的发行目录中准备以下同版文件。
 
-- `wren.sh`、`panel-stable.json`、`yuji-probe-rust-0.11.19.zip`
-- `stable.json`、`vistart-probe-agent-0.2.12-linux-amd64`、`vistart-probe-agent-0.2.12-linux-arm64`
+- `wren.sh`、`panel-stable.json`、`yuji-probe-rust-0.11.20.zip`
+- `stable.json`、`vistart-probe-agent-0.2.13-linux-amd64`、`vistart-probe-agent-0.2.13-linux-arm64`
 
 执行 `bash wren.sh --release-dir /root/wren-release --site-name '羽迹探针'` 完成离线包安装。安装器仍按需从系统软件源安装运行依赖。
 
