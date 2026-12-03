@@ -21,7 +21,7 @@ Nginx + Rust 单二进制服务器探针。页面、网页安装向导、API 与
 安装脚本从仓库 main 获取；它安装的主控程序仍固定到签名发行版，并验证签名、SHA-256、大小与解压路径。
 
 ~~~sh
-curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 https://raw.githubusercontent.com/YJVIst/wren/main/wren.sh -o /root/wren.sh
+curl -fL --proto '=https' --proto-redir '=https' --tlsv1.3 --tls-max 1.3 https://raw.githubusercontent.com/YJVIst/wren/main/wren.sh -o /root/wren.sh
 bash /root/wren.sh
 ~~~
 

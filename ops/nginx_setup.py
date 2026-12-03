@@ -529,6 +529,15 @@ def cert_paths(domain):
     return base / 'fullchain.pem', base / 'privkey.pem'
 
 
+TLS13_SERVER_POLICY = """    # Keep the shared listener's protocol range for other names. Pre-1.3
+    # suites on this vhost require a PSK, which HTTP nginx never provisions.
+    ssl_ciphers ECDHE-PSK-CHACHA20-POLY1305;
+    ssl_session_cache off;
+    ssl_session_tickets off;
+    if ($ssl_protocol != TLSv1.3) { return 421; }
+"""
+
+
 def render(domain, port, tls, has_ipv6):
     domain = domain_name(domain)
     if type(port) is not int or not 1024 <= port <= 65535:
@@ -559,10 +568,8 @@ def render(domain, port, tls, has_ipv6):
     text += '    if ($host != ' + domain + ') { return 421; }\n'
     text += '    ssl_certificate ' + str(safe_nginx_path(cert)) + ';\n'
     text += '    ssl_certificate_key ' + str(safe_nginx_path(key)) + ';\n'
-    text += """    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_timeout 1d;
-    ssl_session_tickets off;
-    server_tokens off;
+    text += TLS13_SERVER_POLICY
+    text += """    server_tokens off;
     autoindex off;
     access_log off;
     client_max_body_size 24m;
@@ -775,9 +782,15 @@ def certificate_valid(domain, seconds=3600):
     return True
 
 
+def tls13_context():
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+    return ctx
+
+
 def local_https(domain):
     with socket.create_connection(('127.0.0.1', 443), timeout=8) as raw:
-        with ssl.create_default_context().wrap_socket(raw, server_hostname=domain) as conn:
+        with tls13_context().wrap_socket(raw, server_hostname=domain) as conn:
             conn.sendall(('GET / HTTP/1.1\r\nHost: ' + domain + '\r\nConnection: close\r\n\r\n').encode())
             response = http.client.HTTPResponse(conn)
             response.begin()
@@ -915,12 +928,26 @@ def verify_direct_dns(domain):
     return addresses
 
 
+def reject_legacy_tls(host, address):
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        with socket.create_connection((address, 443), timeout=8) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host):
+                pass
+    except ssl.SSLError as error:
+        if error.reason in ('TLSV1_ALERT_PROTOCOL_VERSION', 'SSLV3_ALERT_HANDSHAKE_FAILURE'):
+            return
+        raise
+    raise ValueError(host + ' 仍可协商 TLS 1.2，请检查该域名的反向代理或 CDN TLS 设置')
+
+
 def verify_pair(main, agent, port, manual=False):
     from domain_bindings import direct_dir
     ca=direct_dir()
     expected=(ca/'proof').read_bytes()
     def probe(host, address, identity, path="/.well-known/yj-domain-binding"):
-        ctx=ssl.create_default_context()
+        ctx=tls13_context()
         if identity:ctx.load_cert_chain(ca/'probe.pem',ca/'probe.key')
         with socket.create_connection((address,443),timeout=8) as raw:
             with ctx.wrap_socket(raw,server_hostname=host) as peer:
@@ -938,6 +965,7 @@ def verify_pair(main, agent, port, manual=False):
                     status, body = probe(host, address, identity)
                     if status != 200 or body != expected:
                         raise ValueError(f'{host} HTTPS 未到达本实例，请核对 DNS、证书和反向代理')
+                    reject_legacy_tls(host, address)
                     break
                 except (OSError, ValueError):
                     if time.monotonic() >= deadline:

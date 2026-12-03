@@ -58,7 +58,7 @@ pub fn issue(app: &App, i: &mut Inner, c: &Context, body: &[u8]) -> ApiResult<Ap
     );
     app.record(i, "enrollment_issued", &name);
     let command = format!(
-        r#"curl -fsS --proto '=https' --tlsv1.2 {} | (if [ "$(id -u)" = 0 ]; then sh -s -- {}; else sudo sh -s -- {}; fi)"#,
+        r#"curl -fsS --proto '=https' --tlsv1.3 --tls-max 1.3 {} | (if [ "$(id -u)" = 0 ]; then sh -s -- {}; else sudo sh -s -- {}; fi)"#,
         ssh::quote(&format!("{}/api/enroll/script", app.agent_origin())),
         ssh::quote(&code),
         ssh::quote(&code)

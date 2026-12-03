@@ -7,7 +7,7 @@
 支持 Debian 12/13、Ubuntu 22.04/24.04/26.04、Rocky/AlmaLinux 9/10、CentOS Stream 9/10、Fedora 42/43/44，架构为 amd64 或 arm64，需要 systemd 和 root。
 
 ~~~sh
-curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 \
+curl -fL --proto '=https' --proto-redir '=https' --tlsv1.3 --tls-max 1.3 \
   https://raw.githubusercontent.com/YJVIst/wren/main/wren.sh \
   -o /root/wren.sh
 bash /root/wren.sh

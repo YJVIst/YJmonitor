@@ -65,12 +65,17 @@ def allowed(url,version,distribution="rust"):
       or(u.hostname=="objects.githubusercontent.com" and u.path.startswith("/github-production-release-asset-2e65be/")))
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
+def tls13_context():
+    ctx=ssl.create_default_context()
+    ctx.minimum_version=ctx.maximum_version=ssl.TLSVersion.TLSv1_3
+    return ctx
+
 def download(version,name,limit,cache=None,distribution="rust"):
     if cache:
         path=pathlib.Path(cache)/name
         if path.is_file():return trusted_file(path,limit)
     url=f"https://github.com/{REPOSITORY}/releases/download/{release_tag(version,distribution)}/{name}"
-    opener=urllib.request.build_opener(NoRedirect,urllib.request.ProxyHandler({}))
+    opener=urllib.request.build_opener(NoRedirect,urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=tls13_context()))
     started=time.monotonic()
     for _ in range(5):
         if not allowed(url,version,distribution):raise ValueError("untrusted release redirect")
@@ -289,7 +294,7 @@ def check(cfg,version):
     gateway=hashlib.sha256(b"vistart-probe-php-gateway-v1:"+key).hexdigest()
     for attempt in range(35):
         if attempt%3==0 and parsed.scheme=="https":
-            connection=LocalHTTPS(parsed.hostname,parsed.port or 443,timeout=8,context=ssl.create_default_context())
+            connection=LocalHTTPS(parsed.hostname,parsed.port or 443,timeout=8,context=tls13_context())
             try:
                 connection.request("GET","/api/session");connection.getresponse().read(1024)
             except Exception:pass

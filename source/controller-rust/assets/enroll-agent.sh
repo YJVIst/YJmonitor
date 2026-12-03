@@ -19,7 +19,7 @@ trap 'rm -rf -- "$probe_join_dir"' EXIT HUP INT TERM
 printf '%s' "$1" > "$probe_join_dir/token"
 set --
 python3 - "$probe_join_dir" <<'PY'
-import os,sys,json,base64,hashlib,urllib.request,platform,tarfile,io,pathlib,subprocess
+import os,sys,ssl,json,base64,hashlib,urllib.request,platform,tarfile,io,pathlib,subprocess
 origin=__ORIGIN_JSON__
 directory=pathlib.Path(sys.argv[1])
 machine=platform.machine()
@@ -34,7 +34,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs):raise RuntimeError('禁止跳转接入地址')
 token=(directory/'token').read_text()
 payload=json.dumps({'token':token,'arch':arch,'host_key':host}).encode()
-opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+tls=ssl.create_default_context()
+tls.minimum_version=tls.maximum_version=ssl.TLSVersion.TLSv1_3
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),urllib.request.HTTPSHandler(context=tls))
 req=urllib.request.Request(origin+'/api/enroll/claim',data=payload,headers={'Content-Type':'application/json','User-Agent':'Yuji-Probe-Enroll'})
 try:
  with opener.open(req,timeout=170) as response:

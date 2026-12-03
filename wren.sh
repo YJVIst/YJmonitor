@@ -75,9 +75,11 @@ def download(name, limit, offline=None):
             raise ValueError("离线 Agent 文件权限或大小不正确")
         raw = source.read_bytes()
     else:
+        tls = ssl.create_default_context()
+        tls.minimum_version = tls.maximum_version = ssl.TLSVersion.TLSv1_3
         client = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), Redirect(),
-            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+            urllib.request.HTTPSHandler(context=tls),
         )
         request = urllib.request.Request(
             BASE + name, headers={"User-Agent": "wren-Agent-Release/1"},
@@ -360,7 +362,9 @@ class Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not allowed(newurl): raise RuntimeError("下载被引导至非 GitHub HTTPS 发布地址")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
-client = urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+tls=ssl.create_default_context()
+tls.minimum_version=tls.maximum_version=ssl.TLSVersion.TLSv1_3
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect(), urllib.request.HTTPSHandler(context=tls))
 def download(name, limit):
     if cache:
         p=pathlib.Path(cache)/name
@@ -407,7 +411,7 @@ with zipfile.ZipFile(archive) as z:
         seen.add(name)
     z.extractall(root/"unpacked")
 package=root/"unpacked"/prefix.rstrip("/")
-for required in ["bin/probe-linux-amd64","bin/probe-linux-arm64","ops/templates/nginx-rust.conf","ops/templates/wren.service","ops/relocate_panel.py"]:
+for required in ["bin/probe-linux-amd64","bin/probe-linux-arm64","ops/templates/nginx-rust.conf","ops/templates/wren.service"]:
     if not (package/required).is_file(): raise RuntimeError("发行包缺少必要文件")
 print("发行包 Ed25519 签名、SHA-256、大小与解压路径校验通过。")
 PYDOWNLOAD

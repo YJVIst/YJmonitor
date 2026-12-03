@@ -14,7 +14,9 @@ class Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not allowed(newurl): raise RuntimeError("下载被引导至非 GitHub HTTPS 发布地址")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
-client = urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+tls=ssl.create_default_context()
+tls.minimum_version=tls.maximum_version=ssl.TLSVersion.TLSv1_3
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}), Redirect(), urllib.request.HTTPSHandler(context=tls))
 def download(name, limit):
     if cache:
         p=pathlib.Path(cache)/name

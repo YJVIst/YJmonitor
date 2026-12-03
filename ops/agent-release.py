@@ -64,9 +64,11 @@ def download(name, limit, offline=None):
             raise ValueError("离线 Agent 文件权限或大小不正确")
         raw = source.read_bytes()
     else:
+        tls = ssl.create_default_context()
+        tls.minimum_version = tls.maximum_version = ssl.TLSVersion.TLSv1_3
         client = urllib.request.build_opener(
             urllib.request.ProxyHandler({}), Redirect(),
-            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+            urllib.request.HTTPSHandler(context=tls),
         )
         request = urllib.request.Request(
             BASE + name, headers={"User-Agent": "wren-Agent-Release/1"},

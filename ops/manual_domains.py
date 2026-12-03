@@ -59,6 +59,8 @@ def main():
         if action == 'template' and len(args) == 2:
             main_host, agent = bindings.domains(*args)
             bindings.prepare_ca()
+            print('先替换两个 HTTPS server 中已有的 ssl_ciphers、ssl_session_cache 和 ssl_session_tickets，避免指令重复。')
+            print(nx.TLS13_SERVER_POLICY)
             print(f'{main_host} 的 HTTPS server 内加入：\ninclude {bindings.direct_dir()}/proof.conf;\nlocation = /api/agent {{ return 404; }}')
             print('Agent 副域名使用仅 DNS，关闭代理和 CDN。副域名 HTTPS server 内加入：')
             print(bindings.agent_server(agent,port,False,managed=False))

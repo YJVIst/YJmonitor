@@ -75,7 +75,7 @@ class SafetyTests(unittest.TestCase):
             with self.subTest(url=url),self.assertRaises(ValueError):n.SameHostRedirect('probe.example.com').redirect_request(None,None,301,'',{},url)
     def test_proxy_security_and_streaming(self):
         text=n.render('probe.example.com',19281,True,True)
-        for item in ['listen [::]:443 ssl','proxy_read_timeout 3600s','proxy_request_buffering off','proxy_set_header X-Probe-Gateway ""','proxy_set_header X-Real-IP $remote_addr','location = /_internal/health { return 404; }','ssl_protocols TLSv1.2 TLSv1.3']:self.assertIn(item,text)
+        for item in ['listen [::]:443 ssl','proxy_read_timeout 3600s','proxy_request_buffering off','proxy_set_header X-Probe-Gateway ""','proxy_set_header X-Real-IP $remote_addr','location = /_internal/health { return 404; }','ssl_ciphers ECDHE-PSK-CHACHA20-POLY1305;', 'if ($ssl_protocol != TLSv1.3)']:self.assertIn(item,text)
         self.assertNotIn('set_real_ip_from 0.0.0.0/0',text);self.assertNotIn('storage',text)
     def test_static_asset_proxy_does_not_spool_modules_to_disk(self):
         templates=Path(n.__file__).parent/'templates'

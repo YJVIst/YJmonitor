@@ -1,5 +1,5 @@
 # Runs on the Agent host. Key material stays local and is only readable by the service.
-import hashlib, json, os, pathlib, pwd, subprocess, tempfile, urllib.parse, urllib.request
+import hashlib, json, os, pathlib, pwd, ssl, subprocess, tempfile, urllib.parse, urllib.request
 def issue_identity(enrollment, node, gid):
     origin=enrollment['origin']
     u=urllib.parse.urlsplit(origin)
@@ -18,7 +18,10 @@ def issue_identity(enrollment, node, gid):
         csr=subprocess.check_output(['openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-keyout',str(key),'-subj','/CN='+node],stderr=subprocess.DEVNULL)
         body=json.dumps({'ticket':enrollment['ticket'],'csr':csr.decode('ascii')}).encode()
         req=urllib.request.Request(origin+'/api/enroll/certificate',data=body,headers={'Content-Type':'application/json'})
-        with urllib.request.build_opener(urllib.request.ProxyHandler({}),SameEndpoint()).open(req,timeout=20) as response:
+        tls=ssl.create_default_context()
+        tls.minimum_version=tls.maximum_version=ssl.TLSVersion.TLSv1_3
+        https=urllib.request.HTTPSHandler(context=tls)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),SameEndpoint(),https).open(req,timeout=20) as response:
             cert=json.loads(response.read(32769))['certificate'].encode('ascii')
         pub=subprocess.check_output(['openssl','x509','-pubkey','-noout'],input=cert)
         if pub!=subprocess.check_output(['openssl','pkey','-in',str(key),'-pubout']):raise ValueError('wrong certificate public key')

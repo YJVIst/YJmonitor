@@ -59,6 +59,11 @@ class AgentKeyExchange(unittest.TestCase):
                 raw, _ = listener.accept()
                 with raw:
                     raw.settimeout(8)
+                    if version == ssl.TLSVersion.TLSv1_2:
+                        with self.assertRaises(ssl.SSLError) as rejected:
+                            context.wrap_socket(raw, server_side=True)
+                        self.assertEqual(rejected.exception.reason, "UNSUPPORTED_PROTOCOL")
+                        return
                     if (required and not certificate) or host != "127.0.0.1":
                         with self.assertRaises(ssl.SSLError) as rejected:
                             context.wrap_socket(raw, server_side=True)
@@ -69,7 +74,7 @@ class AgentKeyExchange(unittest.TestCase):
                         return
                     with context.wrap_socket(raw, server_side=True) as tls:
                         self.assertEqual(bool(tls.getpeercert()), certificate)
-                        self.assertEqual(tls.version(), 'TLSv1.3' if version==ssl.TLSVersion.TLSv1_3 else 'TLSv1.2')
+                        self.assertEqual(tls.version(), 'TLSv1.3')
                         with tls.makefile('rb') as request:
                             self.assertEqual(request.readline(), b'GET /api/agent HTTP/1.1\r\n')
                             headers = {}
@@ -103,8 +108,10 @@ class AgentKeyExchange(unittest.TestCase):
     def test_classical_tls13(self):
         self.assertIn('protocol=TLSv1_3 group=X25519', self.handshake(classical=True))
 
-    def test_classical_tls12(self):
-        self.assertIn('protocol=TLSv1_2', self.handshake(ssl.TLSVersion.TLSv1_2, classical=True))
+    def test_tls12_rejected_with_and_without_client_identity(self):
+        for identity in (True, False):
+            with self.subTest(identity=identity):
+                self.handshake(ssl.TLSVersion.TLSv1_2, certificate=identity, required=False)
 
     def test_server_hostname_required(self):
         self.handshake(host="localhost")

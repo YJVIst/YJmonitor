@@ -68,7 +68,7 @@ def agent_server(domain, port, ipv6, *, managed=True):
     domain=nx.domain_name(domain)
     if type(port) is not int or not 1024 <= port <= 65535:raise ValueError('服务端口无效')
     ca=direct_dir()
-    settings=f'''    ssl_client_certificate {ca}/ca.pem;
+    settings=nx.TLS13_SERVER_POLICY+f'''    ssl_client_certificate {ca}/ca.pem;
     ssl_verify_client optional;
     ssl_verify_depth 2;
     include {ca}/agent-proof.conf;
@@ -108,9 +108,6 @@ def agent_server(domain, port, ipv6, *, managed=True):
 {listen}    server_name {domain};
     ssl_certificate {cert};
     ssl_certificate_key {key};
-    ssl_protocols TLSv1.2 TLSv1.3;
-    ssl_session_tickets off;
-    access_log off;
 {settings}}}
 '''
 
