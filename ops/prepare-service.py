@@ -50,10 +50,10 @@ def main():
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root",default=str(pathlib.Path(__file__).resolve().parent.parent))
-    parser.add_argument("--data",default="/var/lib/YJ")
-    parser.add_argument("--user",default="YJ")
+    parser.add_argument("--data",default="/var/lib/wren")
+    parser.add_argument("--user",default="wren")
     args=parser.parse_args()
-    fd=os.open("/run/YJ-prepare.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    fd=os.open("/run/wren-prepare.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"w") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         prepare(args.root,args.data,args.user)

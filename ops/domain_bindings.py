@@ -33,7 +33,7 @@ def prepare_ca():
         stage = pathlib.Path(tmp) / 'ca'
         stage.mkdir(mode=0o700)
         nx.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
-                '-nodes', '-days', '3650', '-sha256', '-subj', '/CN=YJ Agent Client CA',
+                '-nodes', '-days', '3650', '-sha256', '-subj', '/CN=wren Agent Client CA',
                 '-addext', 'basicConstraints=critical,CA:TRUE,pathlen:0', '-addext',
                 'keyUsage=critical,keyCertSign,cRLSign', '-keyout', stage/'ca.key', '-out', stage/'ca.pem'],
                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -46,7 +46,7 @@ def prepare_ca():
         nx.write(stage/'proof',proof)
         nx.write(stage/'proof.conf',f'location = /.well-known/yj-domain-binding {{ default_type text/plain; return 200 "{proof}"; }}\n')
         nx.write(stage/'agent-proof.conf',f'location = /.well-known/yj-domain-binding {{ if ($ssl_client_verify != SUCCESS) {{ return 403; }} default_type text/plain; return 200 "{proof}"; }}\n')
-        nx.run(['openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN=YJ-ingress-test','-keyout',stage/'probe.key','-out',stage/'probe.csr'],stderr=subprocess.DEVNULL)
+        nx.run(['openssl','req','-new','-newkey','ec','-pkeyopt','ec_paramgen_curve:P-256','-nodes','-subj','/CN=wren-ingress-test','-keyout',stage/'probe.key','-out',stage/'probe.csr'],stderr=subprocess.DEVNULL)
         nx.run(['openssl','x509','-req','-in',stage/'probe.csr','-CA',stage/'ca.pem','-CAkey',stage/'ca.key','-set_serial','1','-days','3650','-extfile',stage/'leaf.cnf','-out',stage/'probe.pem'],stderr=subprocess.DEVNULL)
         (stage/'probe.csr').unlink()
         stage.rename(dest)
@@ -133,9 +133,9 @@ def enable(user=None, worker=None):
     directory=nx.SYSTEMD/(nx.PANEL_SERVICE+'.service.d')
     nx.directory(directory,0o755)
     nx.write(directory/'40-domain-queue.conf',f'[Service]\nEnvironment=YJ_DOMAIN_QUEUE={queue}\nReadWritePaths={queue}\n',0o644)
-    nx.write(nx.SYSTEMD/(unit+'.path'),f'[Unit]\nDescription=YJ domain binding requests\n[Path]\nPathExists={queue}/request.json\n[Install]\nWantedBy=multi-user.target\n',0o644)
+    nx.write(nx.SYSTEMD/(unit+'.path'),f'[Unit]\nDescription=wren domain binding requests\n[Path]\nPathExists={queue}/request.json\n[Install]\nWantedBy=multi-user.target\n',0o644)
     worker = worker or f'/usr/bin/python3 {nx.ROOT}/ops/manage.py apply-domains'
-    nx.write(nx.SYSTEMD/(unit+'.service'),f'[Unit]\nDescription=Apply YJ domain binding\n[Service]\nType=oneshot\nExecStart={worker}\nTimeoutStartSec=1200\nUMask=0077\n',0o644)
+    nx.write(nx.SYSTEMD/(unit+'.service'),f'[Unit]\nDescription=Apply wren domain binding\n[Service]\nType=oneshot\nExecStart={worker}\nTimeoutStartSec=1200\nUMask=0077\n',0o644)
     nx.run(['systemctl','daemon-reload'])
     nx.run(['systemctl','enable','--now',unit+'.path'],stdout=subprocess.DEVNULL)
 

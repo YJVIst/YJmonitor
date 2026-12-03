@@ -15,7 +15,7 @@ import urllib.parse
 import domain_bindings as bindings
 import nginx_setup as nx
 
-LIB = Path('/usr/local/lib/yjmonitor-domain-bindings')
+LIB = Path('/usr/local/lib/wren-domain-bindings')
 
 
 def service_info(service):
@@ -40,7 +40,7 @@ def main():
     if os.geteuid() or len(sys.argv) < 3:
         raise ValueError('用法：sudo python3 ops/manual_domains.py enable 服务名，或 template 服务名 主域名 副域名')
     action, service, *args = sys.argv[1:]
-    if service in ('YJ', 'yuji-probe') or (service == 'wren' and Path('/etc/YJ/instance.json').is_file()):
+    if service in ('YJ', 'yuji-probe') or (service == 'wren' and any(Path(p).is_file() for p in ('/etc/wren/instance.json', '/etc/YJ/instance.json'))):
         raise ValueError('一键安装实例请使用 sudo wren domains-template 主域名 副域名')
     user, port, initial, nx.PANEL_SERVICE = service_info(service)
     nx.NAME = service

@@ -2,7 +2,7 @@
 
 主站和 Agent 使用独立域名时，请按[双域名绑定与仅 DNS 的 Agent 入口](自动HTTPS.md#站点主域名与-agent-副域名)配置两套虚拟主机。一次性接入、签发与 WSS 均通过副域名。
 
-适用于主控 0.11.18、Agent 0.2.11。先按 [部署教程](Nginx-Rust部署教程.md) 创建 Rust 服务、站点和 HTTPS 证书，再配置本页的反向代理。示例域名为 `probe.example.com`，内部监听为 `127.0.0.1:19282`；请替换为自己的实际值。
+适用于主控 0.11.19、Agent 0.2.12。先按 [部署教程](Nginx-Rust部署教程.md) 创建 Rust 服务、站点和 HTTPS 证书，再配置本页的反向代理。示例域名为 `probe.example.com`，内部监听为 `127.0.0.1:19282`；请替换为自己的实际值。
 
 ## 先说明此前教程与实际部署的区别
 
@@ -35,7 +35,7 @@ cp /www/server/panel/vhost/nginx/probe.example.com.conf "$yuji_backup/site.conf"
 cp /www/server/panel/vhost/rewrite/probe.example.com.conf "$yuji_backup/rewrite.conf"
 ~~~
 
-保留本网站的 `listen`、`server_name`、SSL 证书路径、HTTPS 跳转、证书申请与续期验证配置、已有的可信代理 IP 配置。程序目录 `/opt/wren` 和私有数据目录 `/var/lib/YJ` 不需要设为 Nginx 的网站根目录；页面和静态资源均由 Rust 返回。
+保留本网站的 `listen`、`server_name`、SSL 证书路径、HTTPS 跳转、证书申请与续期验证配置、已有的可信代理 IP 配置。程序目录 `/opt/wren` 和私有数据目录 `/var/lib/wren` 不需要设为 Nginx 的网站根目录；页面和静态资源均由 Rust 返回。
 
 仅在本网站移除以下冲突项，再按所选方案配置：
 
@@ -192,7 +192,7 @@ curl -i https://probe.example.com/storage/control/auth.json
 
 如需撤销本次配置编辑，把备份的主配置与伪静态文件**一起**恢复到原路径，执行 `nginx -t` 成功后再 reload。只恢复其中一个文件可能留下重复或缺失规则。
 
-当前模板随 0.11.18 完整发行包提供。
+当前模板随 0.11.19 完整发行包提供。
 
 ### 手动安装的 systemd 服务
 

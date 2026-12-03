@@ -1,6 +1,6 @@
 # 自动配置 Nginx、HTTPS 与反向代理
 
-适用于主控 0.11.18 的一键安装实例。基础安装仍只要求站点名称，结束显示 IP:端口；自动 HTTPS 是安装后的可选功能。
+适用于主控 0.11.19 的一键安装实例。基础安装仍只要求站点名称，结束显示 IP:端口；自动 HTTPS 是安装后的可选功能。
 
 Agent 的逐节点 mTLS 设置见[客户端证书配置](Agent客户端证书.md)。
 
@@ -34,7 +34,7 @@ sudo wren https
 3. Zone Resources 限定为该域名所属的一个 Zone，例如 example.com，不要选择所有域名。
 4. 将 Token 粘贴到终端的隐藏输入框。无需提供账户全局 API Key。
 
-Token 只用于临时创建、删除 _acme-challenge 的 TXT 记录。凭据按域名存放于 /etc/YJ/https/yuji-*-cloudflare.ini，权限 0600，仅 root 可读；不会进入命令行参数、源码包或面板数据库。续期仍需要这个 Token，撤销或限制失效后需及时更换。
+Token 只用于临时创建、删除 _acme-challenge 的 TXT 记录。凭据按域名存放于 /etc/wren/https/yuji-*-cloudflare.ini，权限 0600，仅 root 可读；不会进入命令行参数、源码包或面板数据库。续期仍需要这个 Token，撤销或限制失效后需及时更换。
 
 **只填写域名无法绕过任意 Cloudflare 安全规则。** HTTP 验证受阻时需要上述受限 Token，或自行放行 /.well-known/acme-challenge/。没有 Token、也无法开放验证路径时会退出并恢复站点配置。证书签发成功也不代表 WAF 会允许 Agent WSS；正常业务浏览器需能通过主域名访问 /api/terminal 和面板 API，节点需能通过副域名直连 /api/agent。
 
@@ -47,7 +47,7 @@ Token 只用于临时创建、删除 _acme-challenge 的 TXT 记录。凭据按�
 - 没有安装时，Debian 12/13、Ubuntu 22.04/24.04/26.04、Rocky / AlmaLinux 9/10、CentOS Stream 9/10 使用 nginx.org 官方稳定仓库的最新预编译包。下载校验 HTTPS、仓库签名和固定的官方 GPG 指纹，不在服务器编译 Nginx。
 - nginx.org 没有 Fedora 专用包。Fedora 42/43/44 使用发行版官方仓库的最新可用二进制包，不混装 EL RPM。
 - 支持 amd64、arm64；实际安装版本由对应仓库决定。已有 Nginx 需要 SSL 和 realip 模块。
-- 新站点写入现有 http 区块引用的站点目录，标准一键实例的文件名为 YJ-managed.conf。不会覆盖主 nginx.conf、默认站点或其他域名文件。
+- 新站点写入现有 http 区块引用的站点目录，标准一键实例的文件名为 wren-managed.conf。不会覆盖主 nginx.conf、默认站点或其他域名文件。
 - 同名域名、通配符站点、不能确定归属的正则 server_name、多个 Nginx 主进程、80/443 被其他程序占用时停止自动操作。自定义 Nginx 未提供 http 级别的 *.conf 或 * include 时使用手动配置。
 - 同名站点已经在宝塔创建时，直接在该站点内配置代理即可。菜单不会自动接管宝塔已有的证书或站点文件。
 
@@ -55,27 +55,27 @@ SELinux 启用时，为主控端口安装单独的连接策略，并标记本工
 
 ## 证书与运行文件
 
-证书工具使用 /opt/YJ-certbot 中的独立 Python 虚拟环境，不修改系统 Python 包。先更新该环境内的 pip，再从官方 PyPI 安装兼容的 Certbot 和 Cloudflare 插件，只接收预编译 wheel。它只在申请、续期时运行，没有额外常驻 Python 服务。
+证书工具使用 /opt/wren-certbot 中的独立 Python 虚拟环境，不修改系统 Python 包。先更新该环境内的 pip，再从官方 PyPI 安装兼容的 Certbot 和 Cloudflare 插件，只接收预编译 wheel。它只在申请、续期时运行，没有额外常驻 Python 服务。
 
 | 内容 | 路径 |
 | --- | --- |
-| 站点归属与摘要 | /etc/YJ/https/site.json |
-| ACME 账户、证书、续期配置 | /etc/YJ/https/letsencrypt |
-| Cloudflare 凭据 | /etc/YJ/https/yuji-*-cloudflare.ini |
-| 公开验证文件目录 | /var/lib/YJ-acme |
-| 私有工具日志 | /var/lib/YJ-https |
-| 续期计时器 | YJ-https-renew.timer |
-| 续期服务 | YJ-https-renew.service |
+| 站点归属与摘要 | /etc/wren/https/site.json |
+| ACME 账户、证书、续期配置 | /etc/wren/https/letsencrypt |
+| Cloudflare 凭据 | /etc/wren/https/yuji-*-cloudflare.ini |
+| 公开验证文件目录 | /var/lib/wren-acme |
+| 私有工具日志 | /var/lib/wren-https |
+| 续期计时器 | wren-https-renew.timer |
+| 续期服务 | wren-https-renew.service |
 
 计时器每天检查两次，并有随机延迟；只有接近续期时间才向 CA 申请。发生实际续期后，先校验证书和 Nginx 配置，再平滑重载。证书未变化时不会为例行检查重载 Nginx。续期脚本随签名发行包更新，不依赖单独下载的远程脚本。
 
 ~~~sh
-systemctl list-timers YJ-https-renew.timer
-systemctl start YJ-https-renew.service
-journalctl -u YJ-https-renew.service -n 60 --no-pager
+systemctl list-timers wren-https-renew.timer
+systemctl start wren-https-renew.service
+journalctl -u wren-https-renew.service -n 60 --no-pager
 ~~~
 
-首次申请或续期失败的详情保存在 /var/lib/YJ-https/last-certbot.log，仅 root 可读。Token 失效时使用 root 编辑对应凭据文件，保持 0600，再启动续期服务。不要公开原始证书日志、ACME 账户目录或凭据文件。
+首次申请或续期失败的详情保存在 /var/lib/wren-https/last-certbot.log，仅 root 可读。Token 失效时使用 root 编辑对应凭据文件，保持 0600，再启动续期服务。不要公开原始证书日志、ACME 账户目录或凭据文件。
 
 重复选择菜单 13、填写同一域名，会检查当前站点并保留有效证书，避免重复申请。自动生成文件被手动编辑后，摘要检查会阻止静默覆盖；此时请核对文件，使用手动管理或恢复本工具原配置。请勿修改 site.json 中的摘要来跳过检查。
 

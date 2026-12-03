@@ -11,8 +11,8 @@ WSS 继续校验主控域名、服务端证书和节点令牌。启用客户端�
 在被控机用 root 创建独立的密钥和 CSR，示例中的 NODE_ID 替换成管理后台的真实节点 ID。每台节点单独生成。私钥留在这台机器。
 
 ~~~sh
-install -d -m 0700 /etc/YJ-agent-mtls
-cd /etc/YJ-agent-mtls
+install -d -m 0700 /etc/wren-agent-mtls
+cd /etc/wren-agent-mtls
 umask 077
 test ! -e client.key && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
   -keyout client.key -out client.csr -subj "/CN=NODE_ID"
@@ -24,8 +24,8 @@ test ! -e client.key && openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P
 
 ~~~ini
 [Service]
-LoadCredential=client.pem:/etc/YJ-agent-mtls/client.pem
-LoadCredential=client.key:/etc/YJ-agent-mtls/client.key
+LoadCredential=client.pem:/etc/wren-agent-mtls/client.pem
+LoadCredential=client.key:/etc/wren-agent-mtls/client.key
 Environment=YJ_AGENT_MTLS_IDENTITY=%d
 ~~~
 
@@ -36,8 +36,8 @@ Environment=YJ_AGENT_MTLS_IDENTITY=%d
 在主控机使用当前安装目录中的 ops/agent-mtls.py。以下示例使用 root 私有目录。init 只执行一次。节点可在管理后台先创建，再登记其证书。bind 可在维护窗口内先登记第一台，并将其余旧节点留在兼容模式。
 
 ~~~sh
-install -d -m 0700 /etc/YJ/agent-mtls
-POLICY=/etc/YJ/agent-mtls/policy.json
+install -d -m 0700 /etc/wren/agent-mtls
+POLICY=/etc/wren/agent-mtls/policy.json
 python3 ops/agent-mtls.py "$POLICY" init nginx
 python3 ops/agent-mtls.py "$POLICY" bind NODE_ID /path/to/node-leaf.pem
 ~~~
@@ -46,7 +46,7 @@ Cloudflare 部署将 init 的入口参数改为 cloudflare。为主控服务添�
 
 ~~~ini
 [Service]
-LoadCredential=agent-mtls.json:/etc/YJ/agent-mtls/policy.json
+LoadCredential=agent-mtls.json:/etc/wren/agent-mtls/policy.json
 Environment=YJ_AGENT_MTLS_POLICY=%d/agent-mtls.json
 ~~~
 
@@ -57,13 +57,13 @@ Environment=YJ_AGENT_MTLS_POLICY=%d/agent-mtls.json
 在处理 /api/agent 的精确 location 内 include 以下命令生成的私有文件。它覆盖客户端提交的同名头，只转发由 Nginx 当前 TLS 会话产生的验证结果和叶证书。勿使用 optional_no_ca。签发带中间 CA 的证书时按链长设置 ssl_verify_depth。
 
 ~~~sh
-python3 ops/agent-mtls.py "$POLICY" nginx-headers /etc/YJ/agent-mtls/headers.conf
+python3 ops/agent-mtls.py "$POLICY" nginx-headers /etc/wren/agent-mtls/headers.conf
 ~~~
 
-已有独立 Agent location 的模板可直接在该 location 内 include。通过旧版一键 HTTPS 菜单生成的站点会保留 /etc/YJ/agent-mtls/实际域名/server-*.conf 入口，可在其中加入以下配置，端口按该实例实际监听地址填写。用 nginx -t 核对后 reload。
+已有独立 Agent location 的模板可直接在该 location 内 include。通过旧版一键 HTTPS 菜单生成的站点会保留 /etc/wren/agent-mtls/实际域名/server-*.conf 入口，可在其中加入以下配置，端口按该实例实际监听地址填写。用 nginx -t 核对后 reload。
 
 ~~~nginx
-ssl_client_certificate /etc/YJ/agent-mtls/client-ca.pem;
+ssl_client_certificate /etc/wren/agent-mtls/client-ca.pem;
 ssl_verify_client optional;
 location = /api/agent {
     proxy_pass http://127.0.0.1:19281;
@@ -72,7 +72,7 @@ location = /api/agent {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
-    include /etc/YJ/agent-mtls/headers.conf;
+    include /etc/wren/agent-mtls/headers.conf;
     proxy_read_timeout 185s;
     proxy_buffering off;
 }

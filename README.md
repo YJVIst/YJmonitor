@@ -1,10 +1,10 @@
-# YJmonitor · 羽迹探针
+# wren · 羽迹探针
 
 Nginx + Rust 单二进制服务器探针。页面、网页安装向导、API 与 WSS 均内嵌在主控程序中，运行无需 PHP-FPM、数据库、Node.js 或 Rust 编译环境。
 
-[下载完整安装包](https://github.com/YJVIst/YJmonitor/releases/latest) · [一键安装与宝塔部署](docs/Nginx-Rust部署教程.md) · [宝塔 Nginx 配置位置与完整示例](docs/宝塔Nginx配置说明.md) · [从原仓库迁移](docs/仓库迁移-0.10.1.md) · [构建源码](ops/BUILD.md)
+[下载完整安装包](https://github.com/YJVIst/wren/releases/latest) · [一键安装与宝塔部署](docs/Nginx-Rust部署教程.md) · [宝塔 Nginx 配置位置与完整示例](docs/宝塔Nginx配置说明.md) · [从原仓库迁移](docs/变更说明-0.11.19.md) · [构建源码](ops/BUILD.md)
 
-本仓库独立维护 Nginx + Rust 版。原 [Nginx + PHP + Rust 项目](https://github.com/coexacx/yuji-probe) 保留自己的发行与更新通道。本仓库的安装器、主控更新、Agent 下载全部使用 **YJVIst/YJmonitor**。
+本仓库独立维护 Nginx + Rust 版。原 [Nginx + PHP + Rust 项目](https://github.com/coexacx/yuji-probe) 保留自己的发行与更新通道。本仓库的安装器、主控更新、Agent 下载全部使用 **YJVIst/wren**。
 
 ## 功能
 
@@ -21,13 +21,13 @@ Nginx + Rust 单二进制服务器探针。页面、网页安装向导、API 与
 安装脚本从仓库 main 获取；它安装的主控程序仍固定到签名发行版，并验证签名、SHA-256、大小与解压路径。
 
 ~~~sh
-curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 https://raw.githubusercontent.com/YJVIst/YJmonitor/main/install.sh -o /root/YJ.sh
-bash /root/YJ.sh
+curl -fL --proto '=https' --proto-redir '=https' --tlsv1.2 https://raw.githubusercontent.com/YJVIst/wren/main/wren.sh -o /root/wren.sh
+bash /root/wren.sh
 ~~~
 
-安装脚本自动创建服务用户、私有数据目录并设置权限，无需手动准备。只填写站点名称，安装结束显示 **IP:端口** 与随机生成的管理员密码。运行 sudo wren 进入管理菜单。服务用户为 YJ，程序 /opt/wren、数据 /var/lib/YJ、配置 /etc/YJ，开机服务为 wren.service。
+安装脚本自动创建服务用户、私有数据目录并设置权限，无需手动准备。只填写站点名称，安装结束显示 **IP:端口** 与随机生成的管理员密码。运行 sudo wren 进入管理菜单。服务用户为 wren，程序 /opt/wren、数据 /var/lib/wren、配置 /etc/wren，开机服务为 wren.service。
 
-安装时还会从 GitHub 下载 amd64 / arm64 Agent 和原始签名清单，校验后放入主控私有缓存。已有主控遇到“Agent 下载或签名校验失败”时，重新下载上面的安装脚本，运行 `bash /root/YJ.sh --repair-agent-source`。[发布源修复说明](docs/Agent发布源修复.md)。
+安装时还会从 GitHub 下载 amd64 / arm64 Agent 和原始签名清单，校验后放入主控私有缓存。已有主控遇到“Agent 下载或签名校验失败”时，重新下载上面的安装脚本，运行 `bash /root/wren.sh --repair-agent-source`。[发布源修复说明](docs/Agent发布源修复.md)。
 
 基础安装提供 IP:端口入口。安装结束时也可直接进入双域名 HTTPS 配置。需要域名访问时，在管理菜单选择 **13 配置 Nginx + HTTPS**，填写两个已解析的域名，自动申请两张证书、设置反向代理与续期。主域名访问看板，副域名连接 Agent。副域名的 A/AAAA 必须直达源站，关闭代理和 CDN，Cloudflare 选择「仅 DNS」（灰云）。复用现有 Nginx；未安装时安装签名预编译包。看板主域名可继续开启 Cloudflare 橙云，HTTP 验证受阻时支持受限 API Token 的 DNS 验证。[自动 HTTPS 使用说明](docs/自动HTTPS.md)。
 
@@ -45,13 +45,15 @@ bash /root/YJ.sh
 
 运行 `sudo wren-node` 查看本机各实例上报的主控、节点 ID、最近确认时间和日志。可以选择卸载一个实例，也可输入 `ALL` 确认全部卸载。最早公开版 Agent 0.1.3-rust.1 可单独安装菜单后直接卸载。[多实例管理与旧版卸载](docs/服务器管理.md)
 
+已有 YJ 主控请按[旧仓库切换步骤](docs/变更说明-0.11.19.md)升级。
+
 ## 发行内容
 
-[0.11.18 变更说明与旧版迁移步骤](docs/变更说明-0.11.18.md)
+[0.11.19 变更说明与旧版迁移步骤](docs/变更说明-0.11.19.md)
 
-主控 0.11.18，Agent 0.2.11。双域名模式在源站 Nginx 验证每个 Agent 的客户端证书，主控同时核对节点令牌和叶证书指纹。一次性接入、证书签发、WSS 上报及 SSH 隧道均走 Agent 副域名。[证书接入、轮换与吊销](docs/Agent客户端证书.md)
+主控 0.11.19，Agent 0.2.12。双域名模式在源站 Nginx 验证每个 Agent 的客户端证书，主控同时核对节点令牌和叶证书指纹。一次性接入、证书签发、WSS 上报及 SSH 隧道均走 Agent 副域名。[证书接入、轮换与吊销](docs/Agent客户端证书.md)
 
-节点卡片显示操作系统与版本，详情展示每个 vCPU 的实时使用率。x86_64 KVM 声明支持 Steal 且连续两次采样有效时，累计值为零也会显示 0.0%。支持 Steal 计时的虚拟机可在看板查看 CPU Steal 百分比，并在节点详情查看最近两分钟的趋势。节点卡片和详情显示运行环境，物理机和虚拟机统一用 vCPU 标注核心数。有可用 CPU 温度传感器的在线物理机会显示实时温度。手机 SSH 使用全屏终端，菜单可运行常用命令。管理员登录按来源 IP 限额，可在面板设置中切换图形验证码。服务器详情中的物理内存和 Swap 使用全宽分隔行，按已用容量、总量和占用率展示。升级配套 Agent 后，管理员看板和服务器管理可同时显示节点的 IPv4、IPv6 出口，单栈节点显示实际探测到的地址。主控每小时检查 GitHub 正式发布与签名 Agent 清单，登录后自动提示新版；同版和更高版本不会重复升级。[0.11.6 验收记录](docs/验收-0.11.6.md)。[自动 HTTPS 验收记录](docs/验收-0.11.1.md)。[新版终端工作区](docs/终端工作区-0.11.0.md)。[终端滚动与输出记录说明](docs/终端回滚记录-0.10.2.md)。完整包为 **yuji-probe-rust-0.11.18.zip**，包含 amd64 / arm64 预编译主控与完整源码；Agent 二进制、签名清单及安装脚本在同一 Release。GitHub 自动生成的 Source code 包不含主控二进制。
+节点卡片显示操作系统与版本，详情展示每个 vCPU 的实时使用率。x86_64 KVM 声明支持 Steal 且连续两次采样有效时，累计值为零也会显示 0.0%。支持 Steal 计时的虚拟机可在看板查看 CPU Steal 百分比，并在节点详情查看最近两分钟的趋势。节点卡片和详情显示运行环境，物理机和虚拟机统一用 vCPU 标注核心数。有可用 CPU 温度传感器的在线物理机会显示实时温度。手机 SSH 使用全屏终端，菜单可运行常用命令。管理员登录按来源 IP 限额，可在面板设置中切换图形验证码。服务器详情中的物理内存和 Swap 使用全宽分隔行，按已用容量、总量和占用率展示。升级配套 Agent 后，管理员看板和服务器管理可同时显示节点的 IPv4、IPv6 出口，单栈节点显示实际探测到的地址。主控每小时检查 GitHub 正式发布与签名 Agent 清单，登录后自动提示新版；同版和更高版本不会重复升级。[0.11.6 验收记录](docs/验收-0.11.6.md)。[自动 HTTPS 验收记录](docs/验收-0.11.1.md)。[新版终端工作区](docs/终端工作区-0.11.0.md)。[终端滚动与输出记录说明](docs/终端回滚记录-0.10.2.md)。完整包为 **yuji-probe-rust-0.11.19.zip**，包含 amd64 / arm64 预编译主控与完整源码；Agent 二进制、签名清单及安装脚本在同一 Release。GitHub 自动生成的 Source code 包不含主控二进制。
 
 更新只检查本仓库 v* 正式发行版。下载核对 Ed25519 签名、版本、架构、长度与 SHA-256，失败即停止。普通用户不需要 GitHub Token 或编译环境。
 
@@ -67,7 +69,7 @@ bash /root/YJ.sh
 
 主控使用已修复的 RSA 0.10.0，受管私钥使用 Ed25519。RustSec 将日期库 chrono 列为停止维护，后续迁移需要验证已有时间和账单数据。详见 [安全边界](docs/RUST-SECURITY.md)。扫描不能保证不存在未知漏洞。
 
-[0.10.0 性能比较基线](docs/验收-0.10.0.md) · [0.10.1 仓库拆分与验收](docs/仓库迁移-0.10.1.md)。ARM64 交叉构建支持不等于 ARM 真机测试。
+[0.10.0 性能比较基线](docs/验收-0.10.0.md) · [0.10.1 仓库拆分与验收](docs/变更说明-0.11.19.md)。ARM64 交叉构建支持不等于 ARM 真机测试。
 
 本项目从羽迹探针 0.10.0（提交 2458ec1）拆分，采用 MIT 许可证，保留第三方版权和许可证。源码及发行文件不包含签名私钥。
 

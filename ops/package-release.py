@@ -14,7 +14,7 @@ parser.add_argument("--agent-amd64",type=pathlib.Path,required=True)
 parser.add_argument("--agent-arm64",type=pathlib.Path,required=True)
 args=parser.parse_args()
 root=pathlib.Path(__file__).resolve().parent.parent
-version="0.11.18"
+version="0.11.19"
 flavor="rust" if args.variant=="rust" else "panel"
 out=args.output.resolve()
 if out==root or root in out.parents: raise SystemExit("Release output must be outside the source tree")
@@ -30,6 +30,8 @@ if args.signing_key:
     key=Ed25519PrivateKey.from_private_bytes(raw[:32])
     public=key.public_key().public_bytes(serialization.Encoding.Raw,serialization.PublicFormat.Raw)
     if base64.b64encode(public).decode()!=anchor: raise SystemExit("Signing key does not match embedded public key")
+if (root/"wren.sh").read_bytes() != (root/"install.sh").read_bytes():
+    raise SystemExit("The compatibility installer must match wren.sh")
 files={}
 for section in ["app","bin","docs","ops","public","source","THIRD-PARTY-NOTICES"]:
     for p in sorted((root/section).rglob("*")):
@@ -42,7 +44,7 @@ for section in ["app","bin","docs","ops","public","source","THIRD-PARTY-NOTICES"
             if p.suffix==".log": continue
             if p.suffix in (".log",".pyc",".zip") or p.name in (".env","signing.key"): raise SystemExit("Unexpected runtime/private file: "+str(rel))
             files[str(rel)]=p.read_bytes()
-for name in ["README.md","LICENSE","SECURITY.md","install.sh","manage.sh","migrate-repository.sh","migrate-signing-key.sh",".gitignore",".gitattributes"]:
+for name in ["README.md","LICENSE","SECURITY.md","wren.sh","switch-to-wren.sh","install.sh","manage.sh","migrate-repository.sh","migrate-signing-key.sh",".gitignore",".gitattributes"]:
     files[name]=(root/name).read_bytes()
 files["storage/.gitkeep"]=b""
 sums={k:hashlib.sha256(v).hexdigest() for k,v in files.items()}
@@ -87,15 +89,16 @@ for arch in ["amd64","arm64"]:
     expected_machine=62 if arch=="amd64" else 183
     if raw[:4]!=b"\x7fELF" or int.from_bytes(raw[18:20],"little")!=expected_machine:
         raise SystemExit("Agent is not the expected ELF architecture")
-    name=f"vistart-probe-agent-0.2.11-linux-{arch}"
+    name=f"vistart-probe-agent-0.2.12-linux-{arch}"
     shutil.copyfile(path,out/name)
     (out/name).chmod(0o755)
     agents[arch]={"name":name,"size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
-sign("stable.json","0.2.11",agents)
+sign("stable.json","0.2.12",agents)
 (out/"Agent-SHA256SUMS").write_text("".join(entry["sha256"]+"  "+entry["name"]+"\n" for entry in agents.values()))
 
 (out/"release-public.txt").write_text(anchor+"\n")
-shutil.copyfile(root/"install.sh",out/"install.sh")
+for installer in ("install.sh","wren.sh","switch-to-wren.sh"):
+    shutil.copyfile(root/installer,out/installer)
 shutil.copyfile(root/"migrate-signing-key.sh",out/"migrate-signing-key.sh")
 shutil.copyfile(root/"ops/agent-release.py",out/"agent-release.py")
 print(json.dumps({"package":entry,"source_files":len(files),"controllers":controllers},indent=2))

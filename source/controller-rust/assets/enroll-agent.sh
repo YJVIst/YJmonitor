@@ -43,7 +43,7 @@ try:
  data=json.loads(raw)
  archive=base64.b64decode(data['archive'],validate=True)
  if hashlib.sha256(archive).hexdigest()!=data['sha256']:raise RuntimeError('安装包校验失败')
- allowed={'YJnode','agent','config.json','install.sh','agent-platform.sh','authorized-key','recovery-public','agent.manifest'}
+ allowed={'wren-node','agent','config.json','install.sh','agent-platform.sh','authorized-key','recovery-public','agent.manifest'}
  with tarfile.open(fileobj=io.BytesIO(archive),mode='r:gz') as t:
   members=t.getmembers()
   if len(members)!=len(allowed) or {m.name for m in members}!=allowed or any(not m.isfile() or m.size>32*1024*1024 for m in members):raise RuntimeError('安装包内容不正确')

@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # YJmonitor managed node menu
-"""Local operator menu for YJmonitor systemd Agents."""
+"""Local operator menu for wren systemd Agents."""
 import base64
 import contextlib
 import fcntl
@@ -149,7 +149,7 @@ def info(name):
 
 def show_list(snapshot):
     if not snapshot:
-        print('本机未发现 YJmonitor Agent。')
+        print('本机未发现 wren Agent。')
     for index, (name, item) in enumerate(snapshot.items(), 1):
         print(f"{index}. {item['endpoint']}  [{item['status']}]")
         if item['site']:
@@ -160,7 +160,7 @@ def show_list(snapshot):
 def show_menu(snapshot):
     width = min(shutil.get_terminal_size().columns, 80)
     if width < 80:
-        print('\nYJmonitor 被控管理')
+        print('\nwren 被控管理')
         show_list(snapshot)
         print('\n1 刷新连接信息    2 查看实例日志    3 卸载指定实例    4 卸载全部实例    5 实时日志    0 退出')
         return
@@ -184,7 +184,7 @@ def show_menu(snapshot):
     print('\n' + paint('wren-node', '1;36') + '  被控管理' + paint(f'  ·  {len(snapshot)} 个实例', '2'))
     print(paint('─' * width, '36'))
     if not snapshot:
-        print('本机未发现 YJmonitor Agent。')
+        print('本机未发现 wren Agent。')
     for index, item in enumerate(snapshot.values(), 1):
         status = item['status']
         tone = {'上报正常': '32', '已停止': '31'}.get(status, '33')
@@ -274,7 +274,7 @@ def edit_keys(user, keys=None, *, inspect=False):
         kept = [line for line in lines if entry(line) not in keys]
         if len(kept) == len(lines):
             return
-        tmp = '.yjnode-' + os.urandom(16).hex()
+        tmp = '.wren-node-' + os.urandom(16).hex()
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dirfd)
         try:
             with os.fdopen(fd, 'wb') as f:
@@ -445,12 +445,12 @@ def remove(name, selected_keys):
 def apply_removal():
     # This worker only consumes a private job staged by a local root operator.
     directory = Path(__file__).resolve().parent
-    if directory.parent != Path('/run') or not re.fullmatch(r'yjnode-remove-[a-z0-9_]{8}', directory.name):
+    if directory.parent != Path('/run') or not re.fullmatch(r'wren-node-remove-[a-z0-9_]{8}', directory.name):
         raise ValueError('无效的本机卸载任务')
     root_dir(directory)
     try:
         job = json.loads(read_file(directory/'targets', 1024 * 1024, root=True))
-        with locked(LOCK):
+        with locked(Path('/run/wren-node.lock')), locked(LOCK):
             names = installed()
             if job['all'] and names != [row['unit'] for row in job['targets']]:
                 raise ValueError('实例列表已变化，请重新选择')
@@ -477,7 +477,7 @@ def apply_removal():
                 raise ValueError('部分实例需要重新检查')
     finally:
         (directory/'targets').unlink(missing_ok=True)
-        (directory/'YJnode').unlink(missing_ok=True)
+        (directory/'wren-node').unlink(missing_ok=True)
         directory.rmdir()
 
 
@@ -489,8 +489,8 @@ def submit_removal(expected, all_instances):
         if managed(name) and not (folder/'management.json').exists() and not (folder/'agent.manifest').exists():
             keys = [(user.pw_name, key.decode('ascii')) for user, key in legacy_keys(name)]
         rows.append({'unit':name,'node':item['node'],'endpoint':item['endpoint'],'keys':keys})
-    directory = Path(tempfile.mkdtemp(prefix='yjnode-remove-',dir='/run'))
-    script, targets = directory/'YJnode', directory/'targets'
+    directory = Path(tempfile.mkdtemp(prefix='wren-node-remove-',dir='/run'))
+    script, targets = directory/'wren-node', directory/'targets'
     try:
         script.write_bytes(Path(__file__).read_bytes())
         targets.write_text(json.dumps({'all':all_instances,'targets':rows}))

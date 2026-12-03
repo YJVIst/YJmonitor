@@ -5,6 +5,8 @@ umask 077
 sh ./agent-platform.sh prepare >/dev/null
 probe_ssh_user=__SSH_USER__
 # The global lock also serializes edits to shared SSH authorized_keys and YJnode.
+exec 8>/run/wren-node.lock
+flock -n 8 || exit 1
 exec 9>/run/YJnode.lock
 flock -x 9
 python3 - "$probe_ssh_user" <<'PY'
@@ -183,7 +185,7 @@ try:
     atomic(install/'agent.manifest',pathlib.Path('agent.manifest').read_bytes())
     atomic(install/'management.json',json.dumps(meta).encode())
     atomic(state/'config.json',json.dumps(config).encode(),agent.pw_uid,agent.pw_gid)
-    menu_bytes=pathlib.Path('YJnode').read_bytes()
+    menu_bytes=pathlib.Path('wren-node').read_bytes()
     atomic(menu,menu_bytes,mode=0o755)
     if old_menu in files:atomic(old_menu,menu_bytes,mode=0o755)
     atomic(unit,f"""[Unit]

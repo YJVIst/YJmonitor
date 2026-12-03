@@ -3,22 +3,34 @@
 import http.client,socket
 from contextlib import contextmanager
 import argparse,base64,fcntl,hashlib,json,os,pathlib,pwd,re,shutil,ssl,stat,subprocess,tempfile,time,urllib.request,urllib.parse,urllib.error,zipfile
-REPOSITORY="YJVIst/YJmonitor"
+REPOSITORY="YJVIst/wren"
 PUBLIC="5knizERV08A6pN/RMSh6ssDTK22NWm0U3+uCe8/4Azk="
 BASE=pathlib.Path("/var/lib/yuji-probe-rust-updater")
 LIB=pathlib.Path("/usr/local/lib/yuji-probe-rust-updater")
 CONF=pathlib.Path("/etc/yuji-probe-rust-updaters")
-def yj_layout(root):
+def namespace(root):
     root=pathlib.Path(root)
-    return root==pathlib.Path("/opt/YJ") or (root==pathlib.Path("/opt/wren") and (root/"storage").resolve()!=pathlib.Path("/var/lib/yuji-probe"))
+    if root==pathlib.Path("/opt/YJ"):
+        return "YJ"
+    if root==pathlib.Path("/opt/wren"):
+        state=(root/"storage").resolve()
+        if state==pathlib.Path("/var/lib/YJ"):return "YJ"
+        if state!=pathlib.Path("/var/lib/yuji-probe"):return "wren"
+    return "yuji-probe"
+
 def select_layout(root):
     global BASE,LIB,CONF
-    if yj_layout(root):
-        BASE=pathlib.Path("/var/lib/YJ-update");LIB=pathlib.Path("/usr/local/lib/YJ");CONF=pathlib.Path("/etc/YJ/update")
-    else:
+    name=namespace(root)
+    if name=="yuji-probe":
         BASE=pathlib.Path("/var/lib/yuji-probe-rust-updater");LIB=pathlib.Path("/usr/local/lib/yuji-probe-rust-updater");CONF=pathlib.Path("/etc/yuji-probe-rust-updaters")
-if pathlib.Path(__file__).resolve().parent==pathlib.Path("/usr/local/lib/YJ") or yj_layout(pathlib.Path(__file__).resolve().parents[1]):
-    select_layout("/opt/YJ")
+    else:
+        BASE=pathlib.Path("/var/lib")/(name+"-update");LIB=pathlib.Path("/usr/local/lib")/name;CONF=pathlib.Path("/etc")/name/"update"
+
+here=pathlib.Path(__file__).resolve()
+if here.parent.parent==pathlib.Path("/usr/local/lib") and here.parent.name in ("YJ","wren"):
+    select_layout("/opt/"+here.parent.name)
+else:
+    select_layout(here.parents[1])
 VERSION=re.compile(r"[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\Z")
 def private(path):path.mkdir(parents=True,exist_ok=True,mode=0o700);path.chmod(0o700)
 def atomic(path,data,uid=0,gid=0,mode=0o600):
@@ -306,7 +318,7 @@ def install_helper(args):
     cfg={"name":args.name,"root":str(root),"state":str(state),"service":args.service,"origin":args.origin.rstrip("/"),"listen":args.listen,"uid":owner.st_uid,"gid":owner.st_gid}
     cfg["distribution"]=args.distribution
     cp=CONF/(args.name+".json");atomic(cp,cfg)
-    unit=("YJ-update-" if yj_layout(root) else "yuji-probe-rust-update-")+args.name
+    unit=("yuji-probe-rust-update-" if namespace(root)=="yuji-probe" else namespace(root)+"-update-")+args.name
     if any("\n" in str(v) or "%" in str(v) for v in cfg.values()):raise ValueError("invalid instance configuration")
     system=pathlib.Path("/etc/systemd/system")
     (system/(unit+".service")).write_text("[Unit]\nDescription=Yuji Probe signed update ("+args.name+")\n[Service]\nType=oneshot\nExecStart=/usr/bin/python3 "+str(dest)+" --run "+str(cp)+"\nUMask=0077\nTimeoutStartSec=600\n")
@@ -338,14 +350,14 @@ def apply(cfg,request,cache=None):
             version=json.loads(trusted_file(meta,2048)).get("version")
             target=tmp/"stage";shutil.copytree(prior,target,ignore=shutil.ignore_patterns("storage"))
             restore_state=priorstate
-        if action=="rollback" and yj_layout(root) and tuple(map(int,version.split(".")))<(0,11,5):
-            for name in ("manage.sh","ops/manage.py","ops/install-command.py","ops/prepare-service.py","ops/update-panel.py","ops/nginx_setup.py","ops/templates/YJ-direct.service","ops/templates/YJ.service"):
+        if action=="rollback" and namespace(root)!="yuji-probe" and tuple(map(int,version.split(".")))<(0,11,5):
+            for name in ("manage.sh","ops/manage.py","ops/install-command.py","ops/prepare-service.py","ops/update-panel.py","ops/nginx_setup.py","ops/templates/wren-direct.service","ops/templates/wren.service"):
                 src=root/name
                 if not src.is_file() or src.is_symlink():raise ValueError("YJ compatibility helper is unavailable")
                 dest=target/name;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dest)
-        if action=="rollback" and cfg.get("service")=="wren.service" and root in (pathlib.Path("/opt/wren"),pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")) and (not (target/"ops/wren_units.py").exists() or (root==pathlib.Path("/opt/wren") and not (target/"ops/relocate_panel.py").exists())):
+        if action=="rollback" and cfg.get("service")=="wren.service" and root in (pathlib.Path("/opt/wren"),pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")) and (not (target/"ops/templates/wren-direct.service").exists() or not (target/"ops/wren_units.py").exists() or (root==pathlib.Path("/opt/wren") and not (target/"ops/relocate_panel.py").exists())):
             # Runtime naming, the command wrapper and its domain drop-ins belong to the installation.
-            for name in ("manage.sh","ops/manage.py","ops/wren_units.py","ops/migrate-wren.py","ops/install-command.py","ops/update-panel.py","ops/templates/YJ-direct.service","ops/nginx_setup.py","ops/domain_bindings.py"):
+            for name in ("manage.sh","ops/manage.py","ops/wren_units.py","ops/migrate-wren.py","ops/install-command.py","ops/update-panel.py","ops/templates/wren-direct.service","ops/nginx_setup.py","ops/domain_bindings.py"):
                 dest=target/name
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(root/name,dest)

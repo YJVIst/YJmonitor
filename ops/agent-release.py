@@ -14,9 +14,9 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-REPOSITORY = "YJVIst/YJmonitor"
-RELEASE_VERSION = "0.11.18"
-AGENT_VERSION = "0.2.11"
+REPOSITORY = "YJVIst/wren"
+RELEASE_VERSION = "0.11.19"
+AGENT_VERSION = "0.2.12"
 PUBLIC = "5knizERV08A6pN/RMSh6ssDTK22NWm0U3+uCe8/4Azk="
 PREFIX = f"/{REPOSITORY}/releases/download/v{RELEASE_VERSION}/"
 BASE = "https://github.com" + PREFIX
@@ -69,7 +69,7 @@ def download(name, limit, offline=None):
             urllib.request.HTTPSHandler(context=ssl.create_default_context()),
         )
         request = urllib.request.Request(
-            BASE + name, headers={"User-Agent": "YJmonitor-Agent-Release/1"},
+            BASE + name, headers={"User-Agent": "wren-Agent-Release/1"},
         )
         with client.open(request, timeout=30) as response:
             if response.status != 200:
@@ -127,7 +127,7 @@ def state_directory(explicit):
         state = pathlib.Path(explicit)
     else:
         states = set()
-        for folder in ("/etc/YJ/update", "/etc/yuji-probe-rust-updaters"):
+        for folder in ("/etc/wren/update", "/etc/YJ/update", "/etc/yuji-probe-rust-updaters"):
             for config in pathlib.Path(folder).glob("*.json"):
                 info = config.lstat()
                 if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
@@ -136,8 +136,10 @@ def state_directory(explicit):
                 item = json.loads(config.read_text())
                 if item.get("distribution") == "rust":
                     states.add(item["state"])
-        if not states and pathlib.Path("/var/lib/YJ/control/nodes.json").is_file():
-            states.add("/var/lib/YJ/control")
+        if not states:
+            for directory in ("/var/lib/wren/control", "/var/lib/YJ/control"):
+                if (pathlib.Path(directory)/"nodes.json").is_file():
+                    states.add(str(pathlib.Path(directory).resolve()))
         if len(states) != 1:
             raise ValueError("请用 --state 指定 Rust 主控的数据目录")
         state = pathlib.Path(states.pop())
@@ -191,7 +193,7 @@ def main():
     if not args.verify_only and os.geteuid() != 0:
         raise ValueError("请使用 root 运行")
     destination = None if args.verify_only else state_directory(args.state)
-    with tempfile.TemporaryDirectory(prefix="YJ-agent-release-") as directory:
+    with tempfile.TemporaryDirectory(prefix="wren-agent-release-") as directory:
         manifest_raw = download("stable.json", 16384, args.release_dir)
         manifest = verify_manifest(manifest_raw, pathlib.Path(directory))
         files = {}

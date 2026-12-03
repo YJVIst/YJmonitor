@@ -11,7 +11,7 @@ def content(root):
 def paths(directory,root="/opt/yuji-probe"):
     root=pathlib.Path(root)
     legacy=root==pathlib.Path("/opt/yuji-probe") or (root==pathlib.Path("/opt/wren") and (root/"storage").resolve()==pathlib.Path("/var/lib/yuji-probe"))
-    names=("wren","YJ","yuji-probe") if legacy else ("wren","YJ")
+    names=("wren","YJ","yuji-probe") if legacy else (("wren","YJ") if root.name=="YJ" or (root/"storage").resolve()==pathlib.Path("/var/lib/YJ") else ("wren",))
     return [pathlib.Path(directory)/name for name in names]
 
 def check(path,expected,previous=None):
@@ -28,7 +28,7 @@ def install(root,directory="/usr/local/bin",previous_root=None):
             raise ValueError("命令目录权限不正确")
     for path in paths(directory,root):check(path,expected,content(previous_root) if previous_root else None)
     for path in paths(directory,root):
-        fd,name=tempfile.mkstemp(prefix=".yj-",dir=directory)
+        fd,name=tempfile.mkstemp(prefix=".wren-",dir=directory)
         try:
             with os.fdopen(fd,"w") as f:
                 os.fchmod(f.fileno(),0o755);f.write(expected);f.flush();os.fsync(f.fileno())

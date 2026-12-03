@@ -3,12 +3,12 @@
 import fcntl,importlib.util,ipaddress,json,os,pathlib,re,shutil,subprocess,sys,tarfile,tempfile,time,urllib.parse,urllib.request
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 LEGACY=ROOT==pathlib.Path('/opt/yuji-probe') or (ROOT==pathlib.Path('/opt/wren') and (ROOT/'storage').resolve()==pathlib.Path('/var/lib/yuji-probe'))
-NAME='yuji-probe' if LEGACY else 'YJ'
+NAME = 'yuji-probe' if LEGACY else ('YJ' if ROOT == pathlib.Path('/opt/YJ') or (ROOT/'storage').resolve() == pathlib.Path('/var/lib/YJ') else 'wren')
 STATE=pathlib.Path('/var/lib')/NAME/'control'
 CONF=pathlib.Path('/etc')/NAME
 SERVICE='wren.service'
 UPDATER_CONF=pathlib.Path('/etc/yuji-probe-rust-updaters') if LEGACY else CONF/'update'
-UPDATER_UNIT='yuji-probe-rust-update-' if LEGACY else 'YJ-update-'
+UPDATER_UNIT='yuji-probe-rust-update-' if LEGACY else NAME+'-update-'
 ARCH='arm64' if os.uname().machine=='aarch64' else 'amd64'
 def command(*args,**kw):return subprocess.run(list(args),check=True,**kw)
 def active():return subprocess.run(['systemctl','is-active','--quiet',SERVICE]).returncode==0
@@ -57,7 +57,7 @@ def configure(origin,port):
  old_unit=trusted_text(unit) if unit.exists() else None
  if old_unit is not None and not any(line.startswith('ExecStart='+str(ROOT/'bin/wren')+' -state '+str(STATE)+' ') for line in old_unit.splitlines()):
   raise ValueError('wren 服务属于其他实例')
- template=(ROOT/'ops/templates/YJ-direct.service').read_text()
+ template=(ROOT/'ops/templates/wren-direct.service').read_text()
  data={'origin':origin,'port':port,'listen':listen}
  try:
   text=template.replace('__ARCH__',ARCH).replace('__ORIGIN__',origin).replace('__LISTEN__',listen).replace('__USER__',NAME).replace('__ROOT__',str(ROOT)).replace('__DATA__',str(STATE.parent))
@@ -78,7 +78,7 @@ def summary():
 def update(rollback=False):
  m=helper();cfg=trusted((UPDATER_CONF/'main.json'));request={'at':int(time.time()),'action':'rollback' if rollback else 'update'}
  if not rollback:
-  with urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/YJVIst/YJmonitor/releases/latest',headers={'User-Agent':'Yuji-Probe-Manager'}),timeout=15) as r:data=json.loads(r.read(131072))
+  with urllib.request.urlopen(urllib.request.Request('https://api.github.com/repos/YJVIst/wren/releases/latest',headers={'User-Agent':'Yuji-Probe-Manager'}),timeout=15) as r:data=json.loads(r.read(131072))
   version=data.get('tag_name','').removeprefix('v')
   if not re.fullmatch(r'\d{1,5}\.\d{1,5}\.\d{1,5}',version):raise ValueError('版本信息无效')
   current=subprocess.check_output([str(ROOT/'bin/wren'),'--version'],text=True).split()[1]

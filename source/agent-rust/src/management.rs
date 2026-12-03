@@ -423,19 +423,22 @@ pub fn run(path: &Path) -> Result<()> {
         return Err("root privileges required");
     }
     let (install, unit) = layout(path)?;
-    let global = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open("/run/YJnode.lock")
-        .map_err(|_| "management lock unavailable")?;
-    rustix::fs::flock(
-        &global,
-        rustix::fs::FlockOperation::NonBlockingLockExclusive,
-    )
-    .map_err(|_| "management already in progress")?;
+    // Older signed agents share the legacy lock when editing the same authorized_keys.
+    let global_lock = |name: &str| -> Result<fs::File> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(name)
+            .map_err(|_| "management lock unavailable")?;
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| "management already in progress")?;
+        Ok(file)
+    };
+    let _canonical = global_lock("/run/wren-node.lock")?;
+    let _legacy = global_lock("/run/YJnode.lock")?;
     let meta_path = install.join("management.json");
     let stat = fs::symlink_metadata(&meta_path).map_err(|_| "managed recovery is not installed")?;
     if stat.uid() != 0 || stat.mode() & 0o022 != 0 || stat.len() > 16384 || !stat.is_file() {

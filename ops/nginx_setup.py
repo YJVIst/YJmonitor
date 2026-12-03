@@ -25,7 +25,7 @@ import urllib.request
 
 _program = pathlib.Path(__file__).resolve().parents[1]
 LEGACY = _program == pathlib.Path('/opt/yuji-probe') or (_program == pathlib.Path('/opt/wren') and (_program/'storage').resolve() == pathlib.Path('/var/lib/yuji-probe'))
-NAME = 'yuji-probe' if LEGACY else 'YJ'
+NAME = 'yuji-probe' if LEGACY else ('YJ' if _program == pathlib.Path('/opt/YJ') or (_program/'storage').resolve() == pathlib.Path('/var/lib/YJ') else 'wren')
 PANEL_SERVICE = 'wren'
 ROOT = _program if _program in (pathlib.Path('/opt/YJ'), pathlib.Path('/opt/yuji-probe')) else pathlib.Path('/opt/wren')
 CONF = pathlib.Path('/etc') / NAME / 'https'
@@ -1061,7 +1061,7 @@ def setup(settings, configure, state, pair=None):
         print('  公网 HTTPS 检查通过。')
     except (OSError, ValueError, urllib.error.URLError):
         print('  本机 HTTPS 已通过。公网检查未通过，请检查安全组、Cloudflare Full (strict) 与 WAF。')
-    print('  使用说明：https://github.com/YJVIst/YJmonitor/blob/main/docs/自动HTTPS.md')
+    print('  使用说明：https://github.com/YJVIst/wren/blob/main/docs/自动HTTPS.md')
 
 
 def unconfigure():
