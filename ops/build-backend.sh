@@ -16,8 +16,8 @@ for probe_crate in agent-rust controller-rust; do
  for probe_arch in amd64 arm64; do
   if [[ "$probe_arch" == amd64 ]]; then probe_target=x86_64-unknown-linux-musl; else
    probe_target=aarch64-unknown-linux-musl
-   export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-aarch64-linux-gnu-gcc}"
-   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-aarch64-linux-gnu-gcc}"
+   export CC_aarch64_unknown_linux_musl="${CC_aarch64_unknown_linux_musl:-aarch64-linux-musl-gcc}"
+   export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-aarch64-linux-musl-gcc}"
   fi
   cargo build --locked --release --target "$probe_target"
   probe_target_dir="${CARGO_TARGET_DIR:-$PWD/target}"

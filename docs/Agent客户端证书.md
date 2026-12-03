@@ -6,6 +6,20 @@ WSS 继续校验主控域名、服务端证书和节点令牌。启用客户端�
 
 本版标准双域名安装会在一次性接入或 SSH 安装过程中签发证书。以下手工签发及 Worker 配置用于已有自管策略的维护；正常双域名接入请使用[一键 HTTPS 流程](自动HTTPS.md)。
 
+## 核对 Agent 连接的密钥交换
+
+支持混合握手的 Agent 在 TLS 1.3 中优先提供 `X25519MLKEM768`。该组将 X25519 与 ML-KEM-768 结合。节点证书仍按原流程签发，主控继续验证节点令牌与绑定的证书。传统 TLS 入口可与同一 Agent 协商双方支持的传统组。
+
+自动部署的副域名已启用 TLS 1.3，曲线选择沿用 Nginx 所链接 TLS 库的默认配置。手动反代或宝塔部署可用 `nginx -V` 检查实际加载的 OpenSSL 版本。OpenSSL 3.5 的默认组包含该混合组。若手动部署在副域名继承了仅含传统组的曲线列表，可在确认符合站点策略后用 `ssl_ecdh_curve auto;` 恢复库的默认选择，执行 `nginx -t` 并重载，再重连 Agent 核对。[OpenSSL 组配置](https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/)
+
+在被控机执行以下命令，多个实例时替换为该实例的服务名。
+
+~~~sh
+journalctl -u wren-agent.service -g 'WSS control channel connected' -n 5 --no-pager
+~~~
+
+已验证节点证书的混合握手会显示 `verified client certificate; protocol=TLSv1_3 group=X25519MLKEM768`。例如 `group=X25519` 表示此次连接使用传统密钥交换。以 Agent 自身最近一次成功的 WSS 日志核对真实节点。浏览器到面板的 HTTPS、内层 SSH 和软件发行签名各自独立。
+
 ## 为一台节点准备身份证书
 
 在被控机用 root 创建独立的密钥和 CSR，示例中的 NODE_ID 替换成管理后台的真实节点 ID。每台节点单独生成。私钥留在这台机器。

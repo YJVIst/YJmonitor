@@ -82,6 +82,24 @@
     ]
   },
   {
+    "name": "aws-lc-rs",
+    "version": "1.19.0",
+    "license": "ISC AND (Apache-2.0 OR ISC)",
+    "repository": "https://github.com/aws/aws-lc-rs",
+    "licenseFiles": [
+      "rust/aws-lc-rs-1.19.0/LICENSE"
+    ]
+  },
+  {
+    "name": "aws-lc-sys",
+    "version": "0.47.0",
+    "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
+    "repository": "https://github.com/aws/aws-lc-rs",
+    "licenseFiles": [
+      "rust/aws-lc-sys-0.47.0/LICENSE"
+    ]
+  },
+  {
     "name": "axum",
     "version": "0.8.9",
     "license": "MIT",
@@ -335,6 +353,16 @@
     "licenseFiles": [
       "rust-licenses/cipher-0.5.2-LICENSE-APACHE",
       "rust-licenses/cipher-0.5.2-LICENSE-MIT"
+    ]
+  },
+  {
+    "name": "cmake",
+    "version": "0.1.58",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/rust-lang/cmake-rs",
+    "licenseFiles": [
+      "rust/cmake-0.1.58/LICENSE-APACHE",
+      "rust/cmake-0.1.58/LICENSE-MIT"
     ]
   },
   {
@@ -620,6 +648,15 @@
     ]
   },
   {
+    "name": "dunce",
+    "version": "1.0.5",
+    "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "repository": "https://gitlab.com/kornelski/dunce",
+    "licenseFiles": [
+      "rust/dunce-1.0.5/LICENSE"
+    ]
+  },
+  {
     "name": "ecdsa",
     "version": "0.17.0",
     "license": "Apache-2.0 OR MIT",
@@ -776,6 +813,15 @@
     "licenseFiles": [
       "rust-licenses/form_urlencoded-1.2.3-LICENSE-APACHE",
       "rust-licenses/form_urlencoded-1.2.3-LICENSE-MIT"
+    ]
+  },
+  {
+    "name": "fs_extra",
+    "version": "1.3.0",
+    "license": "MIT",
+    "repository": "https://github.com/webdesus/fs_extra",
+    "licenseFiles": [
+      "rust/fs_extra-1.3.0/LICENSE"
     ]
   },
   {
@@ -1265,6 +1311,16 @@
     "licenseFiles": []
   },
   {
+    "name": "jobserver",
+    "version": "0.1.35",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/rust-lang/jobserver-rs",
+    "licenseFiles": [
+      "rust/jobserver-0.1.35/LICENSE-APACHE",
+      "rust/jobserver-0.1.35/LICENSE-MIT"
+    ]
+  },
+  {
     "name": "js-sys",
     "version": "0.3.106",
     "license": "MIT OR Apache-2.0",
@@ -1651,6 +1707,16 @@
     "licenseFiles": [
       "rust-licenses/pkcs8-0.11.0-LICENSE-APACHE",
       "rust-licenses/pkcs8-0.11.0-LICENSE-MIT"
+    ]
+  },
+  {
+    "name": "pkg-config",
+    "version": "0.3.34",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/rust-lang/pkg-config-rs",
+    "licenseFiles": [
+      "rust/pkg-config-0.3.34/LICENSE-APACHE",
+      "rust/pkg-config-0.3.34/LICENSE-MIT"
     ]
   },
   {

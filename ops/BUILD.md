@@ -4,7 +4,7 @@
 
 ## 开发构建
 
-在 Debian/Ubuntu 构建机安装 rust-toolchain.toml 指定的 Rust 工具链、musl-tools、gcc-aarch64-linux-gnu、对应交叉 libc 头文件。通过 rustup 安装 x86_64-unknown-linux-musl 和 aarch64-unknown-linux-musl 目标，再在项目根目录执行：
+在 Debian/Ubuntu 构建机安装 rust-toolchain.toml 指定的 Rust 工具链、CMake、musl-tools 和目标架构的 musl C 工具链。Debian amd64 构建机先执行 `dpkg --add-architecture arm64` 和 `apt-get update`，再安装 `gcc-aarch64-linux-gnu musl-dev:arm64`，并确认 `aarch64-linux-musl-gcc` 可用。通过 rustup 安装 x86_64-unknown-linux-musl 和 aarch64-unknown-linux-musl 目标，再在项目根目录执行：
 
 ```sh
 ./ops/build-backend.sh ./build
@@ -15,6 +15,13 @@
 Nginx + Rust 发行版使用相同主控构建，-web 启用嵌入页面与网页安装，--install 从标准输入读取 JSON 完成 CLI 安装。构建前先生成前端资源并同步 app/view.html 与 public/assets，build.rs 会将它们编入主控二进制。
 
 本版使用控制器 CLI：`-state`、`-listen`、`-origin`、`-web`。内部监听强制回环地址。`--version` 显示组件版本。
+
+针对 Agent WSS 握手的集成测试可在构建后运行。测试使用回环网络与临时 CA。混合组测试需要 Python 链接 OpenSSL 3.5 或更高版本；设置 `WREN_TEST_PREVIOUS_AGENT` 为上版程序路径可同时验证旧 Agent。
+
+~~~sh
+WREN_TEST_AGENT_BINARY="$PWD/build/vistart-probe-agent-$(sed -n 's/^version = "\([^"]*\)"/\1/p' source/agent-rust/Cargo.toml | head -1)-linux-amd64" \
+  python3 -m unittest discover -s ops/tests -p test_agent_tls_exchange.py -v
+~~~
 
 ## 依赖扫描
 

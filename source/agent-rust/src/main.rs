@@ -47,10 +47,7 @@ fn run_main() -> Result<()> {
     };
     let config = Config::load(&path)?;
     let tls = connection::tls_config()?;
-    let control_tls = match std::env::var_os("YJ_AGENT_MTLS_IDENTITY") {
-        Some(dir) => connection::control_tls(std::path::Path::new(&dir))?,
-        None => tls.clone(),
-    };
+    let control_tls = connection::agent_tls_config()?;
     tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(2).thread_stack_size(512*1024)
         .build().map_err(|_|"runtime unavailable")?.block_on(async move{
         let stop=CancellationToken::new();let shutdown=stop.clone();

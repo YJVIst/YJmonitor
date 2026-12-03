@@ -104,17 +104,30 @@ async fn tunnel(
     let _ = send(&out, Message::new("ssh_close", id)).await;
 }
 pub fn tls_config() -> Result<Arc<rustls::ClientConfig>> {
-    build_tls(None)
+    build_tls(None, rustls::crypto::ring::default_provider())
+}
+
+pub fn agent_tls_config() -> Result<Arc<rustls::ClientConfig>> {
+    match std::env::var_os("YJ_AGENT_MTLS_IDENTITY") {
+        Some(dir) => control_tls(std::path::Path::new(&dir)),
+        None => build_tls(None, rustls::crypto::aws_lc_rs::default_provider()),
+    }
 }
 
 pub fn control_tls(identity: &std::path::Path) -> Result<Arc<rustls::ClientConfig>> {
     if !identity.is_absolute() {
         return Err("client certificate directory must be absolute");
     }
-    build_tls(Some(identity))
+    build_tls(
+        Some(identity),
+        rustls::crypto::aws_lc_rs::default_provider(),
+    )
 }
 
-fn build_tls(identity: Option<&std::path::Path>) -> Result<Arc<rustls::ClientConfig>> {
+fn build_tls(
+    identity: Option<&std::path::Path>,
+    provider: rustls::crypto::CryptoProvider,
+) -> Result<Arc<rustls::ClientConfig>> {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
     use std::os::unix::fs::PermissionsExt;
     let native = rustls_native_certs::load_native_certs();
@@ -127,8 +140,7 @@ fn build_tls(identity: Option<&std::path::Path>) -> Result<Arc<rustls::ClientCon
     if roots.is_empty() {
         return Err("trusted certificate store unavailable");
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()
         .map_err(|_| "TLS configuration invalid")?
         .with_root_certificates(roots);
@@ -214,6 +226,18 @@ pub async fn connect(
         .and_then(|v| v.to_str().ok())
         .filter(|s| s.len() <= 512)
         .map(std::sync::Arc::<str>::from);
+    let tokio_tungstenite::MaybeTlsStream::Rustls(stream) = ws.get_ref() else {
+        return Err("control connection requires TLS");
+    };
+    let (_, session) = stream.get_ref();
+    let protocol = session
+        .protocol_version()
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown");
+    let group = session
+        .negotiated_key_exchange_group()
+        .and_then(|g| g.name().as_str())
+        .unwrap_or("unknown");
     let (mut writer, mut reader) = ws.split();
     let (out, mut outgoing) =
         crate::transport_queue::channel::<WsMessage>(crate::wire::MAX_TUNNELS * WINDOW + 16, 32);
@@ -235,9 +259,11 @@ pub async fn connect(
     let (mut frames, mut traffic) = (0usize, 0usize);
     metrics.borrow_and_update();
     if client_cert {
-        eprintln!("WSS control channel connected with verified client certificate");
+        eprintln!(
+            "WSS control channel connected with verified client certificate; protocol={protocol} group={group}"
+        );
     } else {
-        eprintln!("WSS control channel connected");
+        eprintln!("WSS control channel connected; protocol={protocol} group={group}");
     }
     loop {
         tokio::select! {
@@ -296,8 +322,25 @@ pub async fn connect(
 mod tests {
     use super::*;
     #[test]
-    fn trusted_roots_and_tls_versions_available() {
-        assert!(tls_config().is_ok());
+    fn hybrid_key_exchange_precedes_classical_fallbacks() {
+        let config = agent_tls_config().unwrap();
+        let groups: Vec<_> = config
+            .crypto_provider()
+            .kx_groups
+            .iter()
+            .map(|g| g.name())
+            .collect();
+        assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
+        assert!(groups.contains(&rustls::NamedGroup::X25519));
+        assert!(groups.contains(&rustls::NamedGroup::secp256r1));
+        let http = tls_config().unwrap();
+        assert!(
+            !http
+                .crypto_provider()
+                .kx_groups
+                .iter()
+                .any(|g| g.name() == rustls::NamedGroup::X25519MLKEM768)
+        );
     }
     #[tokio::test]
     async fn tunnel_window_is_bounded() {
