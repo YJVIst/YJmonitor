@@ -20,7 +20,7 @@ import tempfile
 import time
 import zipfile
 
-VERSION = "0.11.21"
+VERSION = "0.11.22"
 PREVIOUS_PUBLIC_ANCHOR = "o8+DdHbo82V7fxJEIiEhe5AK/frR91Fz5vjf/pDAnts="
 CURRENT_PUBLIC_ANCHOR = "5knizERV08A6pN/RMSh6ssDTK22NWm0U3+uCe8/4Azk="
 REPO = "YJVIst/wren"

@@ -2,7 +2,7 @@
 
 HTTPS 主域名与 Agent 副域名均要求 TLS 1.3。共享 443、CDN 和既有站点的配置与验证见 [TLS 1.3 反向代理说明](反向代理.md#tls-13)。
 
-本页适用于主控 0.11.21、Agent 0.2.13。全新服务器可使用[Linux 一键部署与维护](Linux一键安装.md)。安装后的菜单 13 会配置 Nginx、两个 HTTPS 站点和服务器证书续期。下面的手动流程适合已有 Nginx、宝塔或自己维护证书的主机。
+本页适用于主控 0.11.22、Agent 0.2.14。全新服务器可使用[Linux 一键部署与维护](Linux一键安装.md)。安装后的菜单 13 会配置 Nginx、两个 HTTPS 站点和服务器证书续期。下面的手动流程适合已有 Nginx、宝塔或自己维护证书的主机。
 
 ## 手动安装主控
 
@@ -15,8 +15,8 @@ HTTPS 主域名与 Agent 副域名均要求 TLS 1.3。共享 443、CDN 和既有
 ~~~bash
 set -e
 umask 022
-wren_release=https://github.com/YJVIst/wren/releases/download/v0.11.21
-wren_package=yuji-probe-rust-0.11.21
+wren_release=https://github.com/YJVIst/wren/releases/download/v0.11.22
+wren_package=yuji-probe-rust-0.11.22
 install -d -m 0700 /root/wren-install
 cd /root/wren-install
 curl -fLO --proto '=https' --proto-redir '=https' "$wren_release/$wren_package.zip"
@@ -102,7 +102,7 @@ systemctl is-active wren-update-main.path
 
 ## 终端行为与故障排查
 
-本版配套 Agent 为 0.2.13，安装/更新时会准备 tmux。SSH 终端、目录浏览/编辑、文件传输各用按需建立的独立 SSH 连接，仍通过经认证的 WSS Agent 通道传输。
+本版配套 Agent 为 0.2.14，安装/更新时会准备 tmux。SSH 终端、目录浏览/编辑、文件传输各用按需建立的独立 SSH 连接，仍通过经认证的 WSS Agent 通道传输。
 
 异常断线后原 Shell 最多保留五分钟，只允许原管理登录恢复；主动断开、关闭终端标签、退出登录会结束该 Shell。主控重启、远端重启或远端主动退出不能恢复。命令不会自动重发。详见 [终端与文件操作](终端与文件操作.md)。
 
