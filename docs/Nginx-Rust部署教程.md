@@ -1,6 +1,6 @@
 # Nginx + Rust 配置教程
 
-本页适用于主控 0.11.20、Agent 0.2.13。全新服务器可使用[Linux 一键部署与维护](Linux一键安装.md)。安装后的菜单 13 会配置 Nginx、两个 HTTPS 站点和服务器证书续期。下面的手动流程适合已有 Nginx、宝塔或自己维护证书的主机。
+本页适用于主控 0.11.21、Agent 0.2.13。全新服务器可使用[Linux 一键部署与维护](Linux一键安装.md)。安装后的菜单 13 会配置 Nginx、两个 HTTPS 站点和服务器证书续期。下面的手动流程适合已有 Nginx、宝塔或自己维护证书的主机。
 
 ## 手动安装主控
 
@@ -13,8 +13,8 @@
 ~~~bash
 set -e
 umask 022
-wren_release=https://github.com/YJVIst/wren/releases/download/v0.11.20
-wren_package=yuji-probe-rust-0.11.20
+wren_release=https://github.com/YJVIst/wren/releases/download/v0.11.21
+wren_package=yuji-probe-rust-0.11.21
 install -d -m 0700 /root/wren-install
 cd /root/wren-install
 curl -fLO --proto '=https' --proto-redir '=https' "$wren_release/$wren_package.zip"

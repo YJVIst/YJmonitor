@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 REPOSITORY = "YJVIst/wren"
-RELEASE_VERSION = "0.11.20"
+RELEASE_VERSION = "0.11.21"
 AGENT_VERSION = "0.2.13"
 PUBLIC = "5knizERV08A6pN/RMSh6ssDTK22NWm0U3+uCe8/4Azk="
 PREFIX = f"/{REPOSITORY}/releases/download/v{RELEASE_VERSION}/"
