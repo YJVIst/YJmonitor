@@ -64,15 +64,33 @@ def safe_url(value, scheme):
     return ''
 
 
+def canonical_name(name):
+    return ('wren-agent-dev' if name == DEV else
+            name.replace(TEST, 'wren-agent-test', 1).replace(BASE, 'wren-agent', 1))
+
+
+def program_dir(name):
+    old = Path('/opt') / name
+    if name == DEV:
+        return old
+    new = Path('/opt') / canonical_name(name)
+    if old.is_symlink():
+        if old.resolve() != new or not new.is_dir() or new.is_symlink():
+            raise ValueError('旧 Agent 路径指向未知目录')
+        return new
+    if old.exists():
+        return old
+    return new if new.exists() else old
+
+
 def service_name(name):
-    candidate = ('wren-agent-dev' if name == DEV else
-                 name.replace(TEST, 'wren-agent-test', 1).replace(BASE, 'wren-agent', 1))
+    candidate = canonical_name(name)
     try:
         lines = read_file(SYSTEMD / (candidate + '.service'), root=True).decode().splitlines()
     except (OSError, ValueError):
         return name
-    binary = '/opt/yjmonitor-dev/agent/wren-agent' if name == DEV else f'/opt/{name}/wren-agent'
-    return candidate if f'ExecStart={binary} -config /var/lib/{name}/config.json' in lines else name
+    binaries = ('/opt/yjmonitor-dev/agent/wren-agent','/opt/wren-agent-dev/wren-agent') if name == DEV else (str(program_dir(name) / 'wren-agent'),)
+    return candidate if any(f'ExecStart={binary} -config /var/lib/{name}/config.json' in lines for binary in binaries) else name
 
 
 def installed():
@@ -93,9 +111,9 @@ def installed():
             instance = (TEST if match[1] else BASE) + (match[2] or '')
         if service_name(instance) == service:
             names.add(instance)
-    for folder in Path('/opt').glob('vistart-probe-*agent*'):
+    for folder in Path('/var/lib').glob('vistart-probe-*agent*'):
         name = folder.name
-        if (managed(name) and not folder.is_symlink() and (folder / 'agent').is_file()
+        if (managed(name) and not folder.is_symlink() and (program_dir(name) / 'agent').is_file()
                 and (Path('/var/lib') / name / 'config.json').is_file()):
             names.add(name)
     return sorted(names)
@@ -292,7 +310,7 @@ def legacy_keys(name):
     for other in installed():
         if other == name:
             continue
-        meta = Path('/opt') / other / 'management.json'
+        meta = program_dir(other) / 'management.json'
         if meta.exists():
             _, keys = recorded_keys(json.loads(read_file(meta, root=True)))
             reserved.update(keys)
@@ -330,13 +348,16 @@ def remove(name, selected_keys):
     unit = SYSTEMD / (service_name(name) + '.service')
     has_unit = unit.exists()
     contents = read_file(unit, root=True).decode().splitlines() if has_unit else []
-    cmd = ('/opt/yjmonitor-dev/agent/agent-dual-stack.dev' if name == DEV else f'/opt/{name}/agent')
+    cmd = ('/opt/yjmonitor-dev/agent/agent-dual-stack.dev' if name == DEV else str(program_dir(name) / 'agent'))
     if unit.name != name + '.service':
         cmd = str(Path(cmd).parent / 'wren-agent')
-    if has_unit and f'ExecStart={cmd} -config /var/lib/{name}/config.json' not in contents:
+    binaries = [cmd]
+    if name == DEV and unit.name == 'wren-agent-dev.service':
+        binaries.append('/opt/wren-agent-dev/wren-agent')
+    if has_unit and not any(f'ExecStart={binary} -config /var/lib/{name}/config.json' in contents for binary in binaries):
         raise ValueError('服务启动路径与已知 Agent 安装布局不符')
     state = Path('/var/lib') / name
-    install = Path('/opt') / name
+    install = program_dir(name)
     dev = name == DEV
     # The private state symlink is created by systemd DynamicUser for the dev service.
     if dev and state.is_symlink() and state.resolve() == Path('/var/lib/private') / name:
@@ -397,6 +418,9 @@ def remove(name, selected_keys):
                 (install / f).unlink(missing_ok=True)
             with contextlib.suppress(OSError):
                 install.rmdir()
+            old = Path('/opt') / name
+            if old.is_symlink() and old.resolve() == install and not install.exists():
+                old.unlink()
         alias = SYSTEMD / (name + '.service')
         if alias.is_symlink() and alias.resolve() == unit:
             alias.unlink()
@@ -460,7 +484,7 @@ def apply_removal():
 def submit_removal(expected, all_instances):
     rows = []
     for name, item in expected:
-        folder = Path('/opt')/name
+        folder = program_dir(name)
         keys = []
         if managed(name) and not (folder/'management.json').exists() and not (folder/'agent.manifest').exists():
             keys = [(user.pw_name, key.decode('ascii')) for user, key in legacy_keys(name)]

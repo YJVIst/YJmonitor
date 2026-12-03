@@ -14,7 +14,7 @@
 
 ## 二、宝塔或已有 Nginx 的手动安装
 
-以下用 `probe.example.com` 举例，必须替换成自己的域名。使用独立项目目录 `/opt/YJ`，数据目录 `/var/lib/YJ`，内部端口 `19282`。部署第二套面板时不要共用这些目录、用户、服务名或内部端口。
+以下用 `probe.example.com` 举例，必须替换成自己的域名。使用独立项目目录 `/opt/wren`，数据目录 `/var/lib/YJ`，内部端口 `19282`。部署第二套面板时不要共用这些目录、用户、服务名或内部端口。
 
 ### 1. 准备站点和证书
 
@@ -26,17 +26,23 @@
 
 ### 2. 下载完整发行包
 
-到 [v0.11.5 Release](https://github.com/YJVIst/YJmonitor/releases/tag/v0.11.5) 下载 `yuji-probe-rust-0.11.5.zip` 及同名 `.sha256` 文件。不要下载 GitHub 自动生成的 Source code 包：它没有预编译二进制。
+在[项目发行页](https://github.com/YJVIst/YJmonitor/releases)选择发行说明中已支持 Wren 目录的版本。复制版本号后，在 Bash 中运行以下命令下载预编译包和校验文件。
 
-```sh
+```bash
+set -e
 install -d -m 700 /root/YJ-install
 cd /root/YJ-install
-curl -fLO --proto '=https' --proto-redir '=https' https://github.com/YJVIst/YJmonitor/releases/download/v0.11.5/yuji-probe-rust-0.11.5.zip
-curl -fLO --proto '=https' --proto-redir '=https' https://github.com/YJVIst/YJmonitor/releases/download/v0.11.5/yuji-probe-rust-0.11.5.zip.sha256
-sha256sum -c yuji-probe-rust-0.11.5.zip.sha256
-unzip yuji-probe-rust-0.11.5.zip
-test ! -e /opt/YJ
-mv yuji-probe-rust-0.11.5 /opt/YJ
+read -r -p '发行版本号（按发行页填写，不含 v）：' wren_version
+[[ "$wren_version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+wren_package="yuji-probe-rust-$wren_version"
+wren_release="https://github.com/YJVIst/YJmonitor/releases/download/v$wren_version"
+curl -fLO --proto '=https' --proto-redir '=https' "$wren_release/$wren_package.zip"
+curl -fLO --proto '=https' --proto-redir '=https' "$wren_release/$wren_package.zip.sha256"
+sha256sum -c "$wren_package.zip.sha256"
+unzip "$wren_package.zip"
+test -f "$wren_package/ops/relocate_panel.py"
+test ! -e /opt/wren && test ! -L /opt/wren || exit 1
+mv -T "$wren_package" /opt/wren
 ```
 
 校验和用于核对下载内容；完整的签名校验由一键安装器和后台升级器执行。手动部署只从本仓库受信任的 Release 获取包和校验文件。
@@ -44,7 +50,7 @@ mv yuji-probe-rust-0.11.5 /opt/YJ
 确认结构：
 
 ```text
-/opt/YJ/
+/opt/wren/
   bin/probe-linux-amd64
   bin/probe-linux-arm64
   ops/templates/nginx-rust.conf
@@ -58,7 +64,7 @@ mv yuji-probe-rust-0.11.5 /opt/YJ
 以 root 执行源码包内的准备脚本：
 
 ~~~sh
-python3 /opt/YJ/ops/prepare-service.py
+python3 /opt/wren/ops/prepare-service.py
 ~~~
 
 脚本自动创建独立的服务账户、私有数据目录，并设置二进制执行权限。默认账户为 YJ，数据目录为 /var/lib/YJ/control，无需手动执行 useradd、mkdir 或 chown。重复运行只接受属于该实例且权限正确的目录；遇到符号链接、不匹配的已有账户或目录会停止，不接管其他程序的数据。
@@ -81,9 +87,9 @@ Wants=network-online.target
 Type=exec
 User=YJ
 Group=YJ
-WorkingDirectory=/opt/YJ
-ExecStartPre=+/bin/sh -ec 'if ! /usr/bin/cmp -s /opt/YJ/bin/probe-linux-amd64 /opt/YJ/bin/wren; then /usr/bin/install -m 0755 /opt/YJ/bin/probe-linux-amd64 /opt/YJ/bin/wren.next && /usr/bin/mv -fT /opt/YJ/bin/wren.next /opt/YJ/bin/wren; fi'
-ExecStart=/opt/YJ/bin/wren -state /var/lib/YJ/control -listen 127.0.0.1:19282 -origin https://probe.example.com -web
+WorkingDirectory=/opt/wren
+ExecStartPre=+/bin/sh -ec 'if ! /usr/bin/cmp -s /opt/wren/bin/probe-linux-amd64 /opt/wren/bin/wren; then /usr/bin/install -m 0755 /opt/wren/bin/probe-linux-amd64 /opt/wren/bin/wren.next && /usr/bin/mv -fT /opt/wren/bin/wren.next /opt/wren/bin/wren; fi'
+ExecStart=/opt/wren/bin/wren -state /var/lib/YJ/control -listen 127.0.0.1:19282 -origin https://probe.example.com -web
 Restart=always
 RestartSec=3
 TimeoutStopSec=10
@@ -183,8 +189,8 @@ cat /var/lib/YJ/control/setup-link.txt
 
 ```sh
 install -d -m 700 /etc/YJ
-python3 /opt/YJ/ops/manage.py configure https://probe.example.com 19282
-python3 /opt/YJ/ops/install-command.py
+python3 /opt/wren/ops/manage.py configure https://probe.example.com 19282
+python3 /opt/wren/ops/install-command.py
 sudo wren
 ```
 
@@ -197,7 +203,7 @@ sudo wren
 1. 在后台生成加密备份并下载到站点之外，同时保留旧程序与旧 Nginx 配置。
 2. 暂停管理员操作，结束终端和传输。只停止探针自己的旧主控/专用 PHP 池，保持其他网站服务运行。
 3. 把旧 `storage/control` **完整复制**到新私有状态目录，保留 `app.key`、认证配置、节点配置、加密密钥与 SSH 指纹。不可只复制 nodes.json，也不运行新安装向导覆盖原配置。
-4. 将数据目录所有者改为新的服务用户，目录 700、文件 600。旧副本保留在只有 root 可读的位置。如旧状态中存在手动准备的 `control/releases` 离线 Agent 缓存，先核对 `stable.json` 的已签名版本。本版需要 Agent 0.2.3；旧版缓存应移至站点之外备份，让新主控从新仓库取得匹配的发布文件。此缓存不包含节点认证密钥，勿将整个 control 当作缓存清理。
+4. 将数据目录所有者改为新的服务用户，目录 700、文件 600。旧副本保留在只有 root 可读的位置。如旧状态中存在手动准备的 `control/releases` 离线 Agent 缓存，先核对 `stable.json` 的已签名版本。请按所选发行说明核对配套 Agent 版本；旧版缓存应移至站点之外备份，让新主控从新仓库取得匹配的发布文件。此缓存不包含节点认证密钥，勿将整个 control 当作缓存清理。
 5. 用新 Rust 服务以相同 `-origin` 启动，修改该域名的 Nginx 代理端口，检查后 reload。
 6. 验证原管理员登录、所有节点上线、SSH/文件操作、通知和备份。主控重启会使旧登录过期，需重新登录。
 7. 重新用 `--distribution rust` 注册这一实例的更新器。停用旧实例更新监听，避免两个更新器同时操作同一状态。

@@ -46,11 +46,11 @@ def main():
             current=m.apply(cfg,{"action":"update","version":VERSION,"at":int(time.time())},args.release_dir)
         new=trusted(root/"ops/update-panel.py")
         subprocess.run(["python3",str(new),"--configure","--name",cfg["name"],"--root",str(root),"--state",cfg["state"],"--service",cfg["service"],"--origin",cfg["origin"],"--listen",cfg["listen"],"--distribution","rust"],check=True)
-        if root in (pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")):
+        if root in (pathlib.Path("/opt/wren"),pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")):
             subprocess.run(["python3",str(trusted(root/"ops/install-command.py"))],check=True)
         m.atomic(pathlib.Path(cfg["state"])/"update-result.json",{"state":"done","message":"已切换到 YJmonitor，当前版本 "+current,"at":int(time.time())},cfg["uid"],cfg["gid"])
     print("迁移完成："+REPOSITORY+" · "+current+" · "+cfg["origin"])
-    if root in (pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")):print("管理菜单：sudo YJ（旧命令继续可用）")
+    if root in (pathlib.Path("/opt/wren"),pathlib.Path("/opt/YJ"),pathlib.Path("/opt/yuji-probe")):print("管理菜单：sudo "+("wren" if root==pathlib.Path("/opt/wren") else "YJ"))
     else:print("手动部署的服务、目录和监听地址已保留；后台继续使用签名更新。")
 try:main()
 except (Exception,KeyboardInterrupt) as e:print("迁移未完成："+str(e),file=sys.stderr);sys.exit(1)

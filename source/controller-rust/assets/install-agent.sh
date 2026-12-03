@@ -26,13 +26,15 @@ def matches(folder):
     return m.get('node_id')==config['node_id'] and m.get('recovery_public')==recovery
 def occupied(name):
     return any(path.exists() or path.is_symlink() for path in
-               (pathlib.Path('/opt')/name,pathlib.Path('/var/lib')/name,pathlib.Path('/etc/systemd/system')/(name+'.service')))
+               (pathlib.Path('/opt')/name,pathlib.Path('/opt')/node_unit_name(name),pathlib.Path('/var/lib')/name,pathlib.Path('/etc/systemd/system')/(name+'.service'),
+                pathlib.Path('/etc/systemd/system')/(node_unit_name(name)+'.service')))
 name=base
-candidates=[pathlib.Path('/opt')/base,*sorted(pathlib.Path('/opt').glob(base+'-*'))]
+state_base=pathlib.Path('/var/lib')
+candidates=[state_base/base,*sorted(state_base.glob(base+'-*'))]
 for candidate in candidates:
     if candidate.name!=base and not re.fullmatch(re.escape(base)+r'-[a-f0-9]{16}',candidate.name):continue
-    if candidate.is_symlink():raise RuntimeError('symlinked installation directory')
-    if matches(candidate):
+    if candidate.is_symlink():raise RuntimeError('symlinked instance state')
+    if matches(node_program(candidate.name)):
         name=candidate.name
         break
 else:
@@ -40,36 +42,20 @@ else:
         # Pre-management installations can be upgraded in place only by their own node.
         legacy=pathlib.Path('/var/lib')/base/'config.json'
         same=False
-        if legacy.is_file() and not (pathlib.Path('/opt')/base/'management.json').exists():
+        original=pathlib.Path('/opt')/base
+        if (legacy.is_file() and original.is_dir() and not original.is_symlink()
+                and (original/'agent').is_file() and not (original/'management.json').exists()):
             old=json.loads(legacy.read_bytes())
             same=(old.get('node_id'),old.get('controller_url'))==(config['node_id'],config['controller_url'])
         if not same:
             name=base+'-'+suffix
             if occupied(name):raise RuntimeError('instance path is already in use')
-install=pathlib.Path('/opt')/name
+legacy_install=pathlib.Path('/opt')/name
+install=pathlib.Path('/opt')/node_unit_name(name)
 state=pathlib.Path('/var/lib')/name
 unit=pathlib.Path('/etc/systemd/system')/(node_unit_name(name)+'.service')
 sudo=pathlib.Path('/etc/sudoers.d')/('vistart-probe-recovery' if name==base else name+'-recovery')
-account='vistart-probe' if name==base else 'yjagent-'+name[-16:]
-created_account=False
-try:agent=pwd.getpwnam(account)
-except KeyError:
-    subprocess.run(['useradd','--system','--user-group','--no-create-home','--home-dir',str(state),'--shell','/usr/sbin/nologin',account],check=True)
-    agent=pwd.getpwnam(account)
-    created_account=True
-if name!=base and (agent.pw_dir!=str(state) or agent.pw_shell!='/usr/sbin/nologin' or agent.pw_uid==0):
-    raise RuntimeError('service user already exists with another owner')
-def checkdir(path):
-    if path.exists() and (path.is_symlink() or not path.is_dir()):raise RuntimeError('unsafe installation directory')
-    if path.resolve()!=path:raise RuntimeError('symlinked installation directory')
-checkdir(install);checkdir(state)
-created_install,created_state=not install.exists(),not state.exists()
-install.mkdir(mode=0o755,exist_ok=True);os.chown(install,0,0);install.chmod(0o755)
-state.mkdir(mode=0o700,exist_ok=True)
-lock=open(install/'manage.lock','a')
-fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
 identity=None
-old_dir=(state.stat().st_uid,state.stat().st_gid,stat.S_IMODE(state.stat().st_mode))
 files={}
 def capture(path):
     if path.is_symlink():raise RuntimeError('symbolic link rejected')
@@ -124,8 +110,8 @@ def putkeys(entry,raw):
 managed=[install/'agent',install/'agent.manifest',install/'management.json',state/'config.json',unit,sudo]
 identity_unit=unit.parent/(unit.name+'.d')/'95-direct-identity.conf'
 menu=pathlib.Path('/usr/local/bin/wren-node')
-checkdir(menu.parent)
 menu.parent.mkdir(mode=0o755,parents=True,exist_ok=True)
+checked_program_dir(menu.parent)
 capture(menu)
 if files[menu] and b'# YJmonitor managed node menu' not in files[menu][0].splitlines()[:3]:
     raise RuntimeError('wren-node command already exists and is not managed by YJmonitor')
@@ -135,6 +121,28 @@ if old_menu.is_file() and not old_menu.is_symlink():
     if old_stat.st_uid==0 and not old_stat.st_mode&0o022 and old_stat.st_size<131072 and old_menu.read_bytes().startswith(b'#!/usr/bin/python3 -I\n# YJmonitor managed node menu\n'):
         capture(old_menu)
 migrate_node(name)
+account='vistart-probe' if name==base else 'yjagent-'+name[-16:]
+created_account=False
+try:agent=pwd.getpwnam(account)
+except KeyError:
+    subprocess.run(['useradd','--system','--user-group','--no-create-home','--home-dir',str(state),'--shell','/usr/sbin/nologin',account],check=True)
+    agent=pwd.getpwnam(account)
+    created_account=True
+if name!=base and (agent.pw_dir!=str(state) or agent.pw_shell!='/usr/sbin/nologin' or agent.pw_uid==0):
+    raise RuntimeError('service user already exists with another owner')
+def checkdir(path):
+    if path.exists() and (path.is_symlink() or not path.is_dir()):raise RuntimeError('unsafe installation directory')
+    if path.resolve()!=path:raise RuntimeError('symlinked installation directory')
+checkdir(install);checkdir(state)
+created_install,created_state=not install.exists(),not state.exists()
+install.mkdir(mode=0o755,exist_ok=True);os.chown(install,0,0);install.chmod(0o755)
+state.mkdir(mode=0o700,exist_ok=True)
+lock=open(install/'manage.lock','a')
+fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+old_dir=(state.stat().st_uid,state.stat().st_gid,stat.S_IMODE(state.stat().st_mode))
+created_link=not os.path.lexists(legacy_install)
+if not created_link and not (legacy_install.is_symlink() and legacy_install.resolve()==install):
+    raise RuntimeError('旧 Agent 路径属于其他实例')
 for path in [*managed,install/'wren-agent',identity_unit]:capture(path)
 oldmeta=json.loads(files[install/'management.json'][0]) if files[install/'management.json'] else None
 keys={}
@@ -143,6 +151,7 @@ if oldmeta and oldmeta['ssh_home'] not in keys:
     keys[oldmeta['ssh_home']]=keyfile(oldmeta['ssh_home'],oldmeta['ssh_uid'],oldmeta['ssh_gid'])
 was_active=service('is-active',False).returncode==0;was_enabled=service('is-enabled',False).returncode==0
 try:
+    if created_link:legacy_install.symlink_to(install.name, target_is_directory=True)
     os.chown(state,agent.pw_uid,agent.pw_gid);state.chmod(0o700)
     oldkeys=[oldmeta[k] for k in ('public_key','recovery_public')] if oldmeta else []
     incoming=pathlib.Path('authorized-key').read_text().strip()
@@ -152,7 +161,7 @@ try:
         if home==user.pw_dir:
             normal=incoming
             recovery=' '.join(pathlib.Path('recovery-public').read_text().split()[:2])
-            command=f'{install}/agent --manage -config {state}/config.json'
+            command=f'{legacy_install}/agent --manage -config {state}/config.json'
             if user.pw_uid:
                 subprocess.run(['sudo','-V'],check=True,stdout=subprocess.DEVNULL)
                 atomic(sudo,(user.pw_name+' ALL=(root) NOPASSWD: '+command+'\n').encode(),mode=0o440)
@@ -239,6 +248,7 @@ except BaseException:
     if identity:
         for leaf in ('client.key','client.pem'):(identity/leaf).unlink(missing_ok=True)
         identity.rmdir()
+    if created_link and legacy_install.is_symlink() and legacy_install.resolve()==install:legacy_install.unlink()
     if created_install:
         (install/'manage.lock').unlink(missing_ok=True)
         if not any(install.iterdir()):install.rmdir()

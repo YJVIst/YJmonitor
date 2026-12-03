@@ -1,5 +1,6 @@
 """Runtime names for native YJmonitor services. Instance paths retain their original identity."""
 import os
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import stat
@@ -119,9 +120,76 @@ def migrate_unit(instance, name, payload, executable, arguments, *, custom_dropi
         raise
 
 
+def checked_program_dir(path):
+    for directory in [*reversed(path.parents), path]:
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid or info.st_mode & 0o022:
+            raise ValueError(f'程序目录权限或类型异常：{directory}')
+
+
+@contextmanager
+def relocate_program(old, new, unit):
+    """Keep legacy recovery commands valid and undo the move if registration fails."""
+    checked_program_dir(old)
+    if old.parent != new.parent or os.path.lexists(new):
+        raise ValueError(f'目标程序目录已被占用：{new}')
+    raw = trusted_text(unit) if os.path.lexists(unit) else None
+    if raw is not None and not any(line.startswith('ExecStart=' + str(old) + '/') for line in raw.splitlines()):
+        raise ValueError(f'请核对原服务的启动目录：{unit}')
+    running = raw is not None and unit_ctl('is-active', '--quiet', unit.name, check=False).returncode == 0
+    moved = False
+    try:
+        if running:
+            unit_ctl('stop', unit.name)
+        old.rename(new)
+        moved = True
+        old.symlink_to(new.name, target_is_directory=True)
+        if raw is not None:
+            text = raw.replace(str(old) + '/', str(new) + '/')
+            text = text.replace('WorkingDirectory=' + str(old) + '\n', 'WorkingDirectory=' + str(new) + '\n')
+            write_unit(unit, text)
+            unit_ctl('daemon-reload')
+        if running:
+            unit_ctl('start', unit.name)
+        yield
+    except BaseException:
+        if moved:
+            if running:
+                unit_ctl('stop', unit.name, check=False)
+            if old.is_symlink() and old.readlink() == Path(new.name):
+                old.unlink()
+            new.rename(old)
+            if raw is not None:
+                write_unit(unit, raw)
+                unit_ctl('daemon-reload')
+        if running:
+            unit_ctl('start', unit.name)
+        raise
+
+
+def node_program(instance):
+    old = Path('/opt') / instance
+    new = Path('/opt') / node_unit_name(instance)
+    if old.is_symlink():
+        if old.resolve() != new or not new.exists():
+            raise ValueError(f'旧路径指向未知的程序目录：{old}')
+    elif old.exists():
+        checked_program_dir(old)
+        return old
+    if os.path.lexists(new):
+        checked_program_dir(new)
+    return new
+
+
 def migrate_node(instance):
     name = node_unit_name(instance)
-    directory = Path('/opt') / instance
+    directory = node_program(instance)
+    new = Path('/opt') / name
+    if directory != new and os.path.lexists(new):
+        raise ValueError(f'目标程序目录已被占用：{new}')
     migrate_unit(instance, name, directory/'agent', directory/'wren-agent',
                  f'-config /var/lib/{instance}/config.json')
+    if directory != new:
+        with relocate_program(directory, new, UNIT_DIR / (name + '.service')):
+            pass
     return name

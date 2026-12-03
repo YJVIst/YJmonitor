@@ -31,7 +31,7 @@ cp /www/server/panel/vhost/nginx/probe.example.com.conf "$yuji_backup/site.conf"
 cp /www/server/panel/vhost/rewrite/probe.example.com.conf "$yuji_backup/rewrite.conf"
 ~~~
 
-保留本网站的 `listen`、`server_name`、SSL 证书路径、HTTPS 跳转、证书申请与续期验证配置、已有的可信代理 IP 配置。程序目录 `/opt/YJ` 和私有数据目录 `/var/lib/YJ` 不需要设为 Nginx 的网站根目录；页面和静态资源均由 Rust 返回。
+保留本网站的 `listen`、`server_name`、SSL 证书路径、HTTPS 跳转、证书申请与续期验证配置、已有的可信代理 IP 配置。程序目录 `/opt/wren` 和私有数据目录 `/var/lib/YJ` 不需要设为 Nginx 的网站根目录；页面和静态资源均由 Rust 返回。
 
 仅在本网站移除以下冲突项，再按所选方案配置：
 

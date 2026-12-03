@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Root-only management for the one-click installation. No shell-evaluated configuration."""
 import fcntl,importlib.util,ipaddress,json,os,pathlib,re,shutil,subprocess,sys,tarfile,tempfile,time,urllib.parse,urllib.request
-LEGACY=pathlib.Path(__file__).resolve().parents[1]==pathlib.Path('/opt/yuji-probe')
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+LEGACY=ROOT==pathlib.Path('/opt/yuji-probe') or (ROOT==pathlib.Path('/opt/wren') and (ROOT/'storage').resolve()==pathlib.Path('/var/lib/yuji-probe'))
 NAME='yuji-probe' if LEGACY else 'YJ'
-ROOT=pathlib.Path('/opt')/NAME
 STATE=pathlib.Path('/var/lib')/NAME/'control'
 CONF=pathlib.Path('/etc')/NAME
 SERVICE='wren.service'
@@ -140,15 +140,18 @@ def uninstall():
  import importlib.util
  spec=importlib.util.spec_from_file_location('menu_command',ROOT/'ops/install-command.py');menu=importlib.util.module_from_spec(spec);spec.loader.exec_module(menu)
  menu.remove(ROOT)
+ old=pathlib.Path('/opt')/NAME
+ if old.is_symlink() and old.resolve()==ROOT:old.unlink()
  shutil.rmtree(ROOT);command('systemctl','daemon-reload');print('\n  程序已卸载，面板数据已保留。')
 def main():
  if os.geteuid()!=0:raise ValueError('请使用 root 运行')
- if pathlib.Path(__file__).resolve().parents[1]!=ROOT:raise ValueError('请通过已安装的 sudo wren 运行')
+ if ROOT not in (pathlib.Path('/opt/wren'),pathlib.Path('/opt/YJ'),pathlib.Path('/opt/yuji-probe')):raise ValueError('请通过已安装的 sudo wren 运行')
  os.umask(0o077);action=sys.argv[1] if len(sys.argv)>1 else 'summary'
  with open('/run/'+NAME+'-manage.lock','a') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX if action=='apply-domains' else fcntl.LOCK_EX|fcntl.LOCK_NB)
   if (pathlib.Path('/etc/systemd/system')/(NAME+'.service')).is_file() and not (pathlib.Path('/etc/systemd/system')/SERVICE).exists():
    command('python3',str(ROOT/'ops/migrate-wren.py'))
+   os.execv(sys.executable,[sys.executable,'/opt/wren/ops/manage.py',*sys.argv[1:]])
   if action=='configure' and len(sys.argv)==4:configure(sys.argv[2],sys.argv[3])
   elif action=='summary':summary()
   elif action in ('start','stop','restart'):command('systemctl',action,SERVICE);summary()

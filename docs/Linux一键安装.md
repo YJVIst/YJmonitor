@@ -60,7 +60,7 @@ sudo wren
 | 用途 | 路径 |
 | --- | --- |
 | 服务用户 / 用户组 | YJ / YJ |
-| 程序 | /opt/YJ |
+| 程序 | /opt/wren |
 | 私有状态 | /var/lib/YJ/control |
 | 安装配置 | /etc/YJ |
 | 系统服务 | wren.service |
@@ -72,7 +72,9 @@ sudo wren
 
 ## 从旧名称升级
 
-旧版一键安装升级到包含 Wren 的程序包后，在主控机执行一次 `sudo python3 /opt/YJ/ops/migrate-wren.py`。旧实例在 /opt/yuji-probe 时使用相应目录。迁移会短暂重启服务，接续原数据、运行账号与 systemd 配置，并登记签名更新器。以后运行 `sudo wren`。自定义 systemd 部署请按部署教程核对自己的启动参数和更新器登记。
+旧版安装若刚创建空的初始管理员文件就中断，新安装器识别该状态后会保留私有数据，用已验签的新包继续安装。终端会显示原程序的备份目录。
+
+旧版一键安装升级到包含 Wren 的程序包后，在主控机执行一次 `sudo python3 /opt/YJ/ops/migrate-wren.py`。旧实例在 /opt/yuji-probe 时使用相应目录。迁移会短暂重启服务，把程序移到 /opt/wren，并更新服务、菜单和签名更新器。原程序路径保留为兼容链接，已有数据、运行账号及证书继续使用原位置。以后运行 `sudo wren`。自定义 systemd 部署请按部署教程核对自己的启动参数和更新器登记。
 
 ## 更新
 

@@ -23,10 +23,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-LEGACY = pathlib.Path(__file__).resolve().parents[1] == pathlib.Path('/opt/yuji-probe')
+_program = pathlib.Path(__file__).resolve().parents[1]
+LEGACY = _program == pathlib.Path('/opt/yuji-probe') or (_program == pathlib.Path('/opt/wren') and (_program/'storage').resolve() == pathlib.Path('/var/lib/yuji-probe'))
 NAME = 'yuji-probe' if LEGACY else 'YJ'
 PANEL_SERVICE = 'wren'
-ROOT = pathlib.Path('/opt') / NAME
+ROOT = _program if _program in (pathlib.Path('/opt/YJ'), pathlib.Path('/opt/yuji-probe')) else pathlib.Path('/opt/wren')
 CONF = pathlib.Path('/etc') / NAME / 'https'
 WORK = pathlib.Path('/var/lib') / (NAME + '-https')
 WEBROOT = pathlib.Path('/var/lib') / (NAME + '-acme')

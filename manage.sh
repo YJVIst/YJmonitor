@@ -4,7 +4,7 @@ set -Eeuo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 umask 077
 YUJI_ROOT=$(cd -- "$(dirname -- "$0")" && pwd -P)
-case "$YUJI_ROOT" in /opt/YJ|/opt/yuji-probe) YUJI_SERVICE=wren.service;; *) printf '请使用已安装的 sudo wren。\n';exit 1;; esac
+case "$YUJI_ROOT" in /opt/wren|/opt/YJ|/opt/yuji-probe) YUJI_SERVICE=wren.service;; *) printf '请使用已安装的 sudo wren。\n';exit 1;; esac
 readonly YUJI_ROOT YUJI_SERVICE
 readonly YUJI_OPS="$YUJI_ROOT/ops/manage.py"
 yuji_color='' yuji_dim='' yuji_reset=''

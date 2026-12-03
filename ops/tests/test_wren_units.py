@@ -46,3 +46,33 @@ class UnitNames(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     units.migrate_unit('original', 'wren', payload, exe, '-web')
                 self.assertEqual(new.read_text(), '[Service]\nExecStart=/usr/bin/true\n')
+
+    @unittest.skipUnless(os.geteuid() == 0, 'program directories must be owned by root')
+    def test_program_move_is_reversible_and_never_merges_directories(self):
+        from subprocess import CompletedProcess
+        with tempfile.TemporaryDirectory(dir='/srv') as tmp:
+            parent = Path(tmp)
+            old, new = parent/'original', parent/'wren'
+            old.mkdir()
+            (old/'program').write_text('managed')
+            unit = parent/'wren.service'
+            raw = f'[Service]\nWorkingDirectory={old}\nExecStart={old}/program\n'
+            unit.write_text(raw)
+            with patch.object(units, 'unit_ctl', return_value=CompletedProcess([], 0)) as ctl:
+                new.mkdir()
+                with self.assertRaises(ValueError), units.relocate_program(old, new, unit):
+                    self.fail('occupied destination accepted')
+                ctl.assert_not_called()
+                new.rmdir()
+                with self.assertRaisesRegex(RuntimeError, 'registration failed'):
+                    with units.relocate_program(old, new, unit):
+                        self.assertEqual(old.resolve(), new)
+                        self.assertIn(f'ExecStart={new}/program', unit.read_text())
+                        raise RuntimeError('registration failed')
+                self.assertFalse(old.is_symlink())
+                self.assertFalse(new.exists())
+                self.assertEqual(unit.read_text(), raw)
+                with units.relocate_program(old, new, unit):
+                    pass
+                self.assertEqual((new/'program').read_text(), 'managed')
+                self.assertEqual(old.resolve(), new)

@@ -6,7 +6,7 @@ umask 077
 readonly YUJI_VERSION=0.11.17
 readonly YUJI_RELEASE_BASE=https://github.com/YJVIst/YJmonitor/releases/download/v0.11.17
 readonly YUJI_PUBLIC_KEY=5knizERV08A6pN/RMSh6ssDTK22NWm0U3+uCe8/4Azk=
-yuji_work='' yuji_name='' yuji_port=19281 yuji_cache='' yuji_check=0 yuji_repair=0
+yuji_work='' yuji_stage='' yuji_name='' yuji_port=19281 yuji_cache='' yuji_check=0 yuji_repair=0
 prepare_agent_release(){
  timeout 240 python3 - "$@" <<'PYAGENTRELEASE'
 #!/usr/bin/env python3
@@ -224,7 +224,7 @@ if __name__ == "__main__":
 PYAGENTRELEASE
 }
 die(){ printf '\n  %s\n\n' "$*" >&2; exit 1; }
-cleanup(){ local rc=$?; [[ -z "$yuji_work" ]] || rm -rf -- "$yuji_work"; exit "$rc"; }
+cleanup(){ local rc=$?; [[ -z "$yuji_stage" ]] || rm -rf -- "$yuji_stage"; [[ -z "$yuji_work" ]] || rm -rf -- "$yuji_work"; exit "$rc"; }
 trap cleanup EXIT
 while (( $# )); do
  case "$1" in
@@ -261,6 +261,17 @@ if (( yuji_repair )); then
  prepare_agent_release
  exit 0
 fi
+if [[ -d /opt/wren && ! -L /opt/wren && -f /opt/wren/manage.sh && -L /opt/wren/storage ]]; then
+ yuji_state=$(readlink /opt/wren/storage)
+ case "$yuji_state" in
+  /var/lib/YJ|/var/lib/yuji-probe)
+   if [[ -f "/etc/${yuji_state##*/}/instance.json" && -f /etc/systemd/system/wren.service ]] &&
+      grep -Fq "ExecStart=/opt/wren/bin/wren -state $yuji_state/control " /etc/systemd/system/wren.service; then
+    python3 /opt/wren/ops/install-command.py
+    exec bash /opt/wren/manage.sh
+   fi;;
+ esac
+fi
 if [[ -f /opt/YJ/manage.sh && -f /etc/YJ/instance.json ]]; then
  [[ ! -f /opt/YJ/ops/migrate-wren.py ]] || python3 /opt/YJ/ops/migrate-wren.py
  python3 /opt/YJ/ops/install-command.py
@@ -269,19 +280,25 @@ fi
 # Never replace or silently duplicate an existing standard installation.
 if [[ -f /opt/yuji-probe/manage.sh && -f /etc/yuji-probe/instance.json ]]; then
  [[ ! -f /opt/yuji-probe/ops/migrate-wren.py ]] || python3 /opt/yuji-probe/ops/migrate-wren.py
- [[ ! -f /opt/yuji-probe/ops/install-command.py ]] || python3 /opt/yuji-probe/ops/install-command.py --root /opt/yuji-probe
+ [[ ! -f /opt/yuji-probe/ops/install-command.py ]] || python3 /opt/yuji-probe/ops/install-command.py --root "$(realpath /opt/yuji-probe)"
  exec bash /opt/yuji-probe/manage.sh
 fi
 yuji_resume=0
 yuji_partial_clear=1
-for yuji_path in /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /usr/local/bin/yuji-probe; do
+yuji_partial_root=/opt/wren
+yuji_other_root=/opt/YJ
+if [[ -d /opt/YJ && ! -L /opt/YJ ]]; then
+ yuji_partial_root=/opt/YJ
+ yuji_other_root=/opt/wren
+fi
+for yuji_path in "$yuji_other_root" /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /usr/local/bin/yuji-probe; do
  [[ ! -e "$yuji_path" && ! -L "$yuji_path" ]] || yuji_partial_clear=0
 done
 if (( yuji_partial_clear )) && [[ -f /etc/YJ/initial-admin.json && ! -L /etc/YJ/initial-admin.json && ! -s /etc/YJ/initial-admin.json ]]; then
  # A prior run can stop while writing this file after preparing the service
  # account and private data directory. Resume only that exact, incomplete state.
  yuji_passwd=$(getent passwd YJ || true)
- if [[ -n "$yuji_passwd" && -d /var/lib/YJ && ! -L /var/lib/YJ && -d /var/lib/YJ/control && ! -L /var/lib/YJ/control && -L /opt/YJ/storage && $(readlink -- /opt/YJ/storage) == /var/lib/YJ && -f /opt/YJ/manage.sh && -f /opt/YJ/bin/probe-linux-amd64 && -f /opt/YJ/bin/probe-linux-arm64 && -d /etc/YJ && ! -L /etc/YJ && ! -e /etc/YJ/instance.json && ! -e /etc/systemd/system/YJ.service && ! -e /usr/local/bin/YJ && $(stat -c '%u:%g:%a' /etc/YJ) == 0:0:700 && $(stat -c '%u:%g:%a' /etc/YJ/initial-admin.json) == 0:0:600 ]]; then
+ if [[ -n "$yuji_passwd" && -d "$yuji_partial_root" && ! -L "$yuji_partial_root" && $(stat -c '%u:%g:%a' "$yuji_partial_root") == 0:0:755 && -d /var/lib/YJ && ! -L /var/lib/YJ && -d /var/lib/YJ/control && ! -L /var/lib/YJ/control && -L "$yuji_partial_root/storage" && $(readlink -- "$yuji_partial_root/storage") == /var/lib/YJ && -f "$yuji_partial_root/manage.sh" && -f "$yuji_partial_root/bin/probe-linux-amd64" && -f "$yuji_partial_root/bin/probe-linux-arm64" && -d /etc/YJ && ! -L /etc/YJ && ! -e /etc/YJ/instance.json && ! -e /etc/systemd/system/YJ.service && ! -e /usr/local/bin/YJ && $(stat -c '%u:%g:%a' /etc/YJ) == 0:0:700 && $(stat -c '%u:%g:%a' /etc/YJ/initial-admin.json) == 0:0:600 ]]; then
   IFS=: read -r _ _ yuji_uid yuji_gid _ yuji_home yuji_shell <<< "$yuji_passwd"
   yuji_group=$(getent group YJ || true)
   IFS=: read -r _ _ yuji_group_gid _ <<< "$yuji_group"
@@ -293,7 +310,7 @@ fi
 if (( yuji_resume )); then
  printf '\n  检测到未完成的安装，将保留 /var/lib/YJ 中的数据并继续。\n'
 else
- for yuji_path in /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /opt/YJ /var/lib/YJ /etc/YJ /etc/systemd/system/YJ.service /usr/local/bin/YJ /usr/local/bin/yuji-probe; do
+ for yuji_path in /usr/local/bin/wren /etc/systemd/system/wren.service /var/lib/YJ-update /usr/local/lib/YJ /etc/systemd/system/YJ-update-main.path /etc/systemd/system/YJ-update-main.service /opt/yuji-probe /var/lib/yuji-probe /etc/yuji-probe /etc/systemd/system/yuji-probe.service /opt/YJ /opt/wren /var/lib/YJ /etc/YJ /etc/systemd/system/YJ.service /usr/local/bin/YJ /usr/local/bin/yuji-probe; do
   [[ ! -e "$yuji_path" && ! -L "$yuji_path" ]] || die "已有 $yuji_path，安装已停止。现有站点请按升级文档操作。"
  done
  getent passwd YJ >/dev/null && die 'YJ 系统账户已存在，请先核对现有部署。'
@@ -381,7 +398,7 @@ with zipfile.ZipFile(archive) as z:
         seen.add(name)
     z.extractall(root/"unpacked")
 package=root/"unpacked"/prefix.rstrip("/")
-for required in ["bin/probe-linux-amd64","bin/probe-linux-arm64","ops/templates/nginx-rust.conf","ops/templates/YJ.service"]:
+for required in ["bin/probe-linux-amd64","bin/probe-linux-arm64","ops/templates/nginx-rust.conf","ops/templates/YJ.service","ops/relocate_panel.py"]:
     if not (package/required).is_file(): raise RuntimeError("发行包缺少必要文件")
 print("发行包 Ed25519 签名、SHA-256、大小与解压路径校验通过。")
 PYDOWNLOAD
@@ -400,18 +417,34 @@ except Exception:
 PYIP
 )
 yuji_origin="http://$yuji_ip:$yuji_port"
-if (( !yuji_resume )); then
- install -d -m 0755 /opt/YJ
- cp -a "$yuji_work/unpacked/yuji-probe-rust-$YUJI_VERSION/." /opt/YJ/
- find /opt/YJ -type d -exec chmod 0755 {} +
- find /opt/YJ -type f -exec chmod 0644 {} +
- chmod 0755 /opt/YJ/bin/probe-linux-* /opt/YJ/manage.sh
- rm -f /opt/YJ/storage/.gitkeep
- rmdir /opt/YJ/storage
+if (( !yuji_resume )) || [[ "$yuji_partial_root" == /opt/YJ ]]; then
+ # A legacy partial install has no registered service. Preserve its program tree and
+ # use the newly verified package so its helpers understand the current directory.
+ yuji_stage=$(mktemp -d /opt/.wren-install.XXXXXXXX)
+ cp -a "$yuji_work/unpacked/yuji-probe-rust-$YUJI_VERSION/." "$yuji_stage/"
+ find "$yuji_stage" -type d -exec chmod 0755 {} +
+ find "$yuji_stage" -type f -exec chmod 0644 {} +
+ chmod 0755 "$yuji_stage"/bin/probe-linux-* "$yuji_stage/manage.sh"
+ rm -f "$yuji_stage/storage/.gitkeep"
+ rmdir "$yuji_stage/storage"
+ yuji_saved=''
+ if (( yuji_resume )); then
+  ln -s /var/lib/YJ "$yuji_stage/storage"
+  yuji_saved=$(mktemp -d /opt/.YJ-incomplete.XXXXXXXX)
+  mv -T /opt/YJ "$yuji_saved/program"
+ fi
+ if [[ -e /opt/wren || -L /opt/wren ]] || ! mv -T "$yuji_stage" /opt/wren; then
+  [[ -z "$yuji_saved" ]] || mv -T "$yuji_saved/program" /opt/YJ
+  die '无法登记新程序目录，请核对 /opt/wren。'
+ fi
+ yuji_stage=''
+ if [[ -n "$yuji_saved" ]]; then
+  printf '  已将旧版未完成安装的程序保存在 %s/program。\n' "$yuji_saved"
+ fi
 fi
-python3 /opt/YJ/ops/prepare-service.py --root /opt/YJ --data /var/lib/YJ --user YJ
+python3 /opt/wren/ops/prepare-service.py --root /opt/wren --data /var/lib/YJ --user YJ
 prepare_agent_release --state /var/lib/YJ/control --release-dir "$yuji_work/agent-state/releases"
-if [[ ! -L /opt/YJ/storage ]]; then ln -s /var/lib/YJ /opt/YJ/storage; fi
+if [[ ! -L /opt/wren/storage ]]; then ln -s /var/lib/YJ /opt/wren/storage; fi
 install -d -m 0700 /etc/YJ
 python3 - "$yuji_name" "$yuji_origin" <<'PYINIT'
 import json,os,pathlib,secrets,sys,tempfile
@@ -432,13 +465,13 @@ finally:
     try: os.unlink(tmp)
     except FileNotFoundError: pass
 PYINIT
-install -m 0755 "/opt/YJ/bin/probe-linux-$yuji_arch" /opt/YJ/bin/wren
-python3 -c 'import json;d=json.load(open("/etc/YJ/initial-admin.json"));d.pop("url");print(json.dumps(d))' | runuser -u YJ -- /opt/YJ/bin/wren -web -state /var/lib/YJ/control -origin "$yuji_origin" --install
-if [ -f /opt/YJ/ops/domain_bindings.py ]; then
-  python3 -c 'import sys;sys.path.insert(0,"/opt/YJ/ops");import domain_bindings;domain_bindings.enable()'
+install -m 0755 "/opt/wren/bin/probe-linux-$yuji_arch" /opt/wren/bin/wren
+python3 -c 'import json;d=json.load(open("/etc/YJ/initial-admin.json"));d.pop("url");print(json.dumps(d))' | runuser -u YJ -- /opt/wren/bin/wren -web -state /var/lib/YJ/control -origin "$yuji_origin" --install
+if [ -f /opt/wren/ops/domain_bindings.py ]; then
+  python3 -c 'import sys;sys.path.insert(0,"/opt/wren/ops");import domain_bindings;domain_bindings.enable()'
 fi
-python3 /opt/YJ/ops/manage.py configure "$yuji_origin" "$yuji_port"
-python3 /opt/YJ/ops/install-command.py
+python3 /opt/wren/ops/manage.py configure "$yuji_origin" "$yuji_port"
+python3 /opt/wren/ops/install-command.py
 printf '\n  安装完成\n  ──────────────────────────────\n'
 python3 - <<'PYSHOW'
 import json
@@ -451,5 +484,5 @@ PYSHOW
 
 if [[ -t 1 ]] && ( : < /dev/tty ) 2>/dev/null; then
  read -r -p '  现在配置 Nginx、HTTPS、反向代理及双域名证书自动续期？[y/N] ' yuji_https </dev/tty || yuji_https=n
- if [[ "$yuji_https" =~ ^[yY]$ ]]; then python3 /opt/YJ/ops/manage.py https </dev/tty; fi
+ if [[ "$yuji_https" =~ ^[yY]$ ]]; then python3 /opt/wren/ops/manage.py https </dev/tty; fi
 fi
