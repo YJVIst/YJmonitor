@@ -16,16 +16,16 @@ class WrenChannel(unittest.TestCase):
     def test_repository_transition_is_pinned_in_operator_instructions(self):
         bridge = (ROOT / 'switch-to-wren.sh').read_bytes()
         self.assertIn(hashlib.sha256(bridge).hexdigest(),
-                      (ROOT / 'docs/变更说明-0.11.22.md').read_text())
+                      (ROOT / 'docs/变更说明-0.11.23.md').read_text())
         self.assertIn((ROOT / 'source/controller-rust/assets/release-public.txt').read_bytes().strip(), bridge)
 
     def test_updater_accepts_only_new_github_release_path(self):
         spec = importlib.util.spec_from_file_location('channel_updater', ROOT / 'ops/update-panel.py')
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        url = 'https://github.com/YJVIst/wren/releases/download/v0.11.22/panel-stable.json'
-        self.assertTrue(module.allowed(url, '0.11.22'))
+        url = 'https://github.com/YJVIst/wren/releases/download/v0.11.23/panel-stable.json'
+        self.assertTrue(module.allowed(url, '0.11.23'))
         for altered in (url.replace('/wren/', '/YJmonitor/'), url.replace('YJVIst', 'elsewhere'),
-                        url.replace('v0.11.22', 'v0.11.21')):
-            self.assertFalse(module.allowed(altered, '0.11.22'))
+                        url.replace('v0.11.23', 'v0.11.22')):
+            self.assertFalse(module.allowed(altered, '0.11.23'))
 
