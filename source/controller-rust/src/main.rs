@@ -16,6 +16,7 @@ mod legacy_terminals;
 mod migration;
 mod model;
 mod nodes;
+mod notebook;
 mod offsite;
 mod operations;
 mod realtime;

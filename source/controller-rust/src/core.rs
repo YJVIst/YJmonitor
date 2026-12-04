@@ -380,6 +380,7 @@ pub struct Shared {
     pub http: reqwest::Client,
 }
 pub struct Inner {
+    pub notebook: crate::notebook::Book,
     pub theme_cache: Option<(String, std::sync::Arc<[u8]>)>,
     pub auth: Auth,
     pub data: Data,
@@ -445,11 +446,12 @@ impl App {
                 n.public.mark_offline();
             }
         }
+        let notebook = crate::notebook::load(&dir)?;
         let path = dir.join("app.key");
         let master = if path.exists() {
             fs::read(&path).map_err(|_| "application key unavailable")?
         } else {
-            if !data.secrets.is_empty() || !auth.mfa.is_empty() {
+            if !data.secrets.is_empty() || !auth.mfa.is_empty() || !notebook.is_empty() {
                 return Err("application key missing for existing credentials");
             }
             let mut b = vec![0; 32];
@@ -499,6 +501,7 @@ impl App {
         let mut ops = crate::operations::load(&dir)?;
         crate::operations::prune_removed_nodes(&mut ops, &data.nodes);
         let inner = Inner {
+            notebook,
             theme_cache: None,
             cache: None,
             admin_cache: None,
@@ -553,6 +556,7 @@ impl App {
         }));
         {
             let i = app.lock();
+            crate::notebook::validate(&app, &i.notebook).map_err(|_| "notebook state invalid")?;
             if !i.telegram.config.token.is_empty() {
                 let value = app.unseal("telegram-bot-token-v1", &i.telegram.config.token)?;
                 if !crate::telegram::valid_token(

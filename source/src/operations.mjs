@@ -64,7 +64,7 @@ export function createOperations({el,api,toast,field,button,heading,getRecords,g
   const restore=section(panel,'恢复与迁移','保留当前站点域名。域名变化时，新主控会通过专用 SSH 恢复密钥修正 Agent 地址，并轮换节点凭据。');
   const rf=el('form','settings-form'),[upload,u]=field('选择加密备份','file','restoreFile','');u.accept='.backup,application/json';u.required=true;
   const [pw,pwi]=field('备份口令','password','restorePassphrase','');pwi.required=true;pwi.autocomplete='off';
-  const confirm=el('label','check-field'),check=el('input');check.type='checkbox';check.required=true;confirm.append(check,document.createTextNode('确认替换当前管理员、节点与设置，并使用备份账户重新登录'));
+  const confirm=el('label','check-field'),check=el('input');check.type='checkbox';check.required=true;confirm.append(check,document.createTextNode('确认替换当前管理员、节点与设置，并使用备份账户重新登录。含记事本的备份也将替换笔记与回收站；旧备份未包含记事本时保留本站笔记。'));
   const submit=el('button','primary-button','验证并恢复');submit.type='submit';
   rf.append(upload,pw,confirm,el('p','form-footnote','迁移前应已升级旧节点以安装恢复密钥，并允许新主控访问节点 SSH 端口。'),submit);restore.append(rf);
   rf.addEventListener('submit',async e=>{e.preventDefault();submit.disabled=true;try{if(!u.files[0]||u.files[0].size>24*1024*1024)throw Error('备份文件须小于 24 MiB');const backup=JSON.parse(await u.files[0].text());const r=await api(apiRoot+'restore','POST',{backup,passphrase:pwi.value,confirm:check.checked});toast(r.message);location.reload();}catch(e){toast(e.message,true);}finally{pwi.value='';submit.disabled=false;}});

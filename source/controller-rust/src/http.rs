@@ -124,6 +124,8 @@ async fn api(
         .contains(&c.path.as_str())
         {
             96 * 1024
+        } else if c.path.starts_with("/api/admin/notes/") {
+            crate::notebook::REQUEST_LIMIT
         } else if c.path == "/api/admin/ops/restore" {
             24 * 1024 * 1024
         } else if [
@@ -195,6 +197,9 @@ fn dispatch(app: &App, c: &Context, body: &[u8]) -> ApiResult<ApiReply> {
     let mut i = app.lock();
     let p = c.path.as_str();
     let m = c.method.as_str();
+    if p == "/api/admin/notes" || p.starts_with("/api/admin/notes/") {
+        return crate::notebook::api(app, &mut i, c, body);
+    }
     match (p, m) {
         ("/api/session", "GET") => {
             if let Some(x) = i.session(&c.sid) {

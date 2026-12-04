@@ -40,6 +40,8 @@ struct Bundle {
     data: Data,
     telegram: TelegramState,
     operations: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    notebook: Option<crate::notebook::Book>,
     // v0.5.0 backups can contain retired history data. Consume it without restoring it.
     #[serde(
         default,
@@ -211,6 +213,7 @@ fn snapshot(app: &App, i: &Inner) -> Bundle {
         data: i.data.clone(),
         telegram: i.telegram.clone(),
         operations,
+        notebook: Some(i.notebook.clone()),
         _legacy_tracks: (),
         _legacy_pins: (),
     }
@@ -340,7 +343,7 @@ pub async fn api(app: App, c: Context, body: Vec<u8>) -> ApiResult<ApiReply> {
     }
     Err(ApiError::new(404, "接口不存在"))
 }
-fn rewrap(app: &App, master: &[u8], label: &str, value: &mut String) -> ApiResult<()> {
+pub(crate) fn rewrap(app: &App, master: &[u8], label: &str, value: &mut String) -> ApiResult<()> {
     if value.is_empty() {
         return Ok(());
     }
@@ -381,6 +384,9 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
     );
     if master.len() != 32 {
         return Err(error("备份主密钥不正确"));
+    }
+    if let Some(book) = &mut b.notebook {
+        crate::notebook::rewrap(app, &master, book)?;
     }
     rewrap(app, &master, "admin:mfa", &mut b.auth.mfa)?;
     rewrap(
@@ -480,6 +486,12 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
             .map_err(|_| ApiError::new(413, "备份状态超过容量限制"))?;
         files.insert(name.to_string(), value);
     }
+    if let Some(book) = &b.notebook {
+        files.insert(
+            crate::notebook::FILE.into(),
+            serde_json::to_value(book).map_err(|_| ApiError::internal())?,
+        );
+    }
     atomic_json(&app.0.dir.join("restore-journal.json"), &files)
         .map_err(|_| ApiError::internal())?;
     if complete_restore(&app.0.dir).is_err() {
@@ -497,6 +509,9 @@ fn restore(app: &App, i: &mut Inner, mut b: Bundle) -> ApiResult<bool> {
     i.jobs.clear();
     i.cache = None;
     i.theme_cache = None;
+    if let Some(book) = b.notebook {
+        i.notebook = book;
+    }
     i.auth = b.auth;
     i.data = b.data;
     i.telegram = b.telegram;
@@ -526,7 +541,11 @@ pub fn complete_restore(dir: &std::path::Path) -> Result<(), &'static str> {
     // Resume a v0.5.0 restore without reintroducing removed history files.
     files.remove("history");
     files.remove("ssh-pins.json");
-    if files.len() != allowed.len() || !files.keys().all(|v| allowed.contains(&v.as_str())) {
+    if !allowed.iter().all(|name| files.contains_key(*name))
+        || !files
+            .keys()
+            .all(|v| allowed.contains(&v.as_str()) || v == crate::notebook::FILE)
+    {
         return Err("restore journal invalid");
     }
     let prepared = files
@@ -673,6 +692,7 @@ mod tests {
             },
             telegram: TelegramState::default(),
             operations: State::default(),
+            notebook: None,
             _legacy_tracks: (),
             _legacy_pins: (),
         };

@@ -213,6 +213,7 @@ pub fn start(app: &App) {
         loop {
             tokio::select! {_=app.0.stop.cancelled()=>break,_=timer.tick()=>{}}
             app.lock().expire_nodes();
+            crate::notebook::cleanup(&app);
             crate::backup::scheduled(&app).await;
             crate::offsite::tick(&app).await;
             crate::migration::tick(&app).await;

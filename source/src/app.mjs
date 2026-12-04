@@ -11,7 +11,7 @@ const format=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2});
 const nodes=[];
 let admin=null;
 const state={status:'all',country:'all',group:'all',query:'',sort:'default',step:0,dialogId:null};
-const glyphs={
+const glyphs={book:['M5 4h13a1 1 0 0 1 1 1v15H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2','M4 17h15M8 7v6'],
  settings:['M9 3h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1 1-3z','M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0'],
  terminal:['M3 4h18v16H3z','m7 9 3 3-3 3m6 0h4'],shield:['M12 3 4 6v6c0 4 5 8 8 9 3-1 8-5 8-9V6l-8-3z','m8 12 3 3 5-6'],
  plus:['M12 5v14M5 12h14'],edit:['m15 4 5 5-10 10-6 1 1-6L15 4z','m12 7 5 5'],trash:['M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7'],

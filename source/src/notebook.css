@@ -1,0 +1,26 @@
+.notebook { display:grid; grid-template-columns:minmax(12rem,.85fr) minmax(0,1.8fr); gap:24px; min-width:0; }
+.notebook :is(input,textarea) { width:100%; font:inherit; color:var(--text); background:var(--inset); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+.notebook textarea:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+.notebook-list,.notebook-editor { min-width:0; }
+.notebook-heading,.notebook-tools { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.notebook-heading h2 { font-size:20px; margin:0; }
+.notebook-list { padding-right:20px; border-right:1px solid var(--line); }
+.notebook-search { margin:16px 0 8px; }
+.notebook-items { margin-top:10px; max-height:min(65dvh,48rem); overflow:auto; }
+.notebook-row { display:grid; gap:3px; width:100%; padding:11px 12px; text-align:left; border-radius:9px; border-bottom:1px solid var(--line); }
+.notebook-row:hover,.notebook-row[aria-current] { background:var(--accent-wash); }
+.notebook-row :is(strong,.notebook-excerpt) { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.notebook-row small,.notebook-excerpt,.notebook-status { color:var(--muted); font-size:12px; }
+.notebook-row small { display:flex; gap:8px; }.notebook-pin { color:var(--accent); }
+.notebook-editor { display:flex; flex-direction:column; gap:12px; }
+.notebook-editor .notebook-title { font-size:18px; font-weight:600; }
+.notebook-editor .notebook-body { min-height:9rem; height:clamp(15rem,48dvh,38rem); line-height:1.65; resize:vertical; tab-size:4; }
+.notebook-tools { justify-content:flex-start; }.notebook-status { overflow-wrap:anywhere; }
+.notebook-welcome { margin:auto; padding:3rem 0; text-align:center; }
+@media (min-width:701px) { .notebook-editor .notebook-heading { justify-content:flex-end; }.notebook-editor .notebook-heading button { display:none; } }
+@media (max-width:700px) {
+  .notebook { display:block; }.notebook-list { padding:0; border:0; }.notebook-items { max-height:none; }
+  .notebook:not(.notebook-open) .notebook-editor,.notebook-open .notebook-list { display:none; }
+  .notebook-editor .notebook-body { height:clamp(6rem,calc(var(--notebook-height,100dvh) - 12rem),30rem); min-height:6rem; resize:none; font-size:16px; }
+  .notebook-search { font-size:16px; }.notebook-editor { scroll-margin-top:8px; }
+}
